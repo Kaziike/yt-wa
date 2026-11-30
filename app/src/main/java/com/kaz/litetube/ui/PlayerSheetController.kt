@@ -57,6 +57,9 @@ class PlayerSheetController(
         }
         binding.playerPanel.onDragOffset = { deltaY ->
             if (state == PanelState.EXPANDED && !isInPipMode) {
+                if (deltaY > 0f && binding.swipeRefreshLayout.visibility != View.VISIBLE) {
+                    binding.swipeRefreshLayout.visibility = View.VISIBLE
+                }
                 binding.playerPanel.translationY = deltaY
             }
         }
@@ -123,7 +126,7 @@ class PlayerSheetController(
         wasCollapsedBeforePip = false
         measuredVideoBottomPx = 0f
 
-        binding.swipeRefreshLayout.visibility = View.VISIBLE
+        binding.swipeRefreshLayout.visibility = View.INVISIBLE
         val params = binding.playerPanel.layoutParams as FrameLayout.LayoutParams
         params.width = ViewGroup.LayoutParams.MATCH_PARENT
         params.height = ViewGroup.LayoutParams.MATCH_PARENT
@@ -151,6 +154,7 @@ class PlayerSheetController(
         if (isInPipMode || state == PanelState.COLLAPSED || state == PanelState.HIDDEN) return
         clearPendingLayoutListener()
         state = PanelState.COLLAPSED
+        binding.swipeRefreshLayout.visibility = View.VISIBLE
 
         val fullW = binding.mainContainer.width
         val fullH = binding.mainContainer.height
@@ -213,6 +217,7 @@ class PlayerSheetController(
             .setInterpolator(DecelerateInterpolator())
             .withEndAction {
                 if (state != PanelState.EXPANDED || isInPipMode) return@withEndAction
+                binding.swipeRefreshLayout.visibility = View.INVISIBLE
                 unlockPlayerWebViewSize()
                 onRequestResync()
                 refreshMeasuredVideoBounds()
@@ -240,6 +245,7 @@ class PlayerSheetController(
         wasCollapsedBeforePip = false
         lastMiniIconPlaying = null
         measuredVideoBottomPx = 0f
+        binding.swipeRefreshLayout.visibility = View.VISIBLE
 
         val targetY = binding.mainContainer.height.toFloat()
         binding.playerPanel.animate().withEndAction(null).cancel()
@@ -358,7 +364,8 @@ class PlayerSheetController(
         clearPendingLayoutListener()
         clearPipViewportListener()
         isInPipMode = false
-        binding.swipeRefreshLayout.visibility = View.VISIBLE
+        val hideBrowseBehindPlayer = state == PanelState.EXPANDED && !wasCollapsedBeforePip && !isFullscreen
+        binding.swipeRefreshLayout.visibility = if (hideBrowseBehindPlayer) View.INVISIBLE else View.VISIBLE
         if (!isFullscreen) {
             binding.swipeRefreshLayout.isEnabled = true
         }

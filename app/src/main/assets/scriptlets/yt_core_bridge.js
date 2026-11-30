@@ -248,7 +248,6 @@
     }
 
     var lastPlayerHeight = 0;
-    var lastWatchPt = '';
     var playerResizeObserver = null;
     var observedPlayerContainer = null;
     var watchLayoutRaf = 0;
@@ -261,6 +260,7 @@
         try {
             var pc = document.getElementById('player-container-id') ||
                 document.querySelector('.player-container.sticky-player');
+            var h = lastPlayerHeight;
             if (pc) {
                 if (window.ResizeObserver && pc !== observedPlayerContainer) {
                     if (playerResizeObserver) playerResizeObserver.disconnect();
@@ -272,19 +272,26 @@
                 }
 
                 var rect = pc.getBoundingClientRect();
-                var h = Math.round(rect.height);
-                if (h > 40) {
-                    var rootStyle = document.documentElement.style;
+                var measured = Math.round(rect.height);
+                if (measured > 40) {
+                    h = measured;
                     if (h !== lastPlayerHeight) {
                         lastPlayerHeight = h;
-                        rootStyle.setProperty('--lt-player-h', h + 'px');
+                        document.documentElement.style.setProperty('--lt-player-h', h + 'px');
                     }
-                    var pPos = window.getComputedStyle(pc).position;
-                    var pt = (pPos === 'fixed') ? (h + 'px') : '0px';
-                    if (pt !== lastWatchPt) {
-                        lastWatchPt = pt;
-                        rootStyle.setProperty('--lt-watch-pt', pt);
-                    }
+                }
+            }
+
+            // Strip only the residual 48px header offset from ytm-watch without doubling player height
+            var watch = document.querySelector('ytm-watch');
+            if (watch && h > 40 && !watch.hasAttribute('data-lt-watch-pt-fixed')) {
+                var rawPt = parseFloat(window.getComputedStyle(watch).paddingTop) || 0;
+                if (rawPt > 0 && rawPt <= 64) {
+                    watch.style.setProperty('padding-top', '0px', 'important');
+                    watch.setAttribute('data-lt-watch-pt-fixed', '1');
+                } else if (rawPt >= h + 40) {
+                    watch.style.setProperty('padding-top', h + 'px', 'important');
+                    watch.setAttribute('data-lt-watch-pt-fixed', '1');
                 }
             }
 
@@ -320,10 +327,9 @@
     }
 
     if (!window.__liteTubeIsBrowse) {
-        var lastScrollSyncAt = 0;
         var onReady = function() {
             syncWatchLayout();
-            setTimeout(syncWatchLayout, 250);
+            setTimeout(syncWatchLayout, 300);
         };
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', onReady, { once: true });
@@ -332,16 +338,13 @@
         }
         window.addEventListener('resize', syncWatchLayout, { passive: true });
         window.addEventListener('yt-navigate-finish', function() {
+            var watch = document.querySelector('ytm-watch');
+            if (watch) watch.removeAttribute('data-lt-watch-pt-fixed');
             syncWatchLayout();
-            setTimeout(syncWatchLayout, 250);
+            setTimeout(syncWatchLayout, 350);
+            window.addEventListener('scroll', syncWatchLayout, { passive: true, once: true });
         }, true);
-        window.addEventListener('scroll', function() {
-            var now = Date.now();
-            if (now - lastScrollSyncAt > 400) {
-                lastScrollSyncAt = now;
-                syncWatchLayout();
-            }
-        }, { passive: true });
+        window.addEventListener('scroll', syncWatchLayout, { passive: true, once: true });
     }
 
     window.__liteTube = {

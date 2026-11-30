@@ -38,11 +38,6 @@ html:not([data-brave-pip-mode]) .player-container.sticky-player {
     top: 0 !important;
 }
 
-html:not([data-brave-pip-mode]) ytm-watch {
-    padding-top: var(--lt-watch-pt, 56.25vw) !important;
-    margin-top: 0 !important;
-}
-
 html:not([data-brave-pip-mode]) [data-lt-chip-pinned="1"] {
     top: var(--lt-player-h, 56.25vw) !important;
 }

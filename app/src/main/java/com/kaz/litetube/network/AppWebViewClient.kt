@@ -177,10 +177,7 @@ class AppWebViewClient(
             )
         }
 
-        WebResourceCacheManager.intercept(request)?.let { cached ->
-            return cached
-        }
-
+        // Delegate static assets to Chromium native cache to preserve HTTP/3, Brotli, and V8 CodeCache
         return super.shouldInterceptRequest(view, request)
     }
 

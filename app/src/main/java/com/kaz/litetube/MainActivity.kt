@@ -142,7 +142,7 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
             javaScriptCanOpenWindowsAutomatically = true
             allowFileAccess = false
             allowContentAccess = false
-            cacheMode = WebSettings.LOAD_DEFAULT
+            cacheMode = if (WebResourceCacheManager.isEnabled) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_NO_CACHE
             mediaPlaybackRequiresUserGesture = false
             offscreenPreRaster = false
             userAgentString = userAgentString.replace("; wv", "")
@@ -274,6 +274,9 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
     }
 
     private fun syncAllSettingsToWeb() {
+        val cacheMode = if (WebResourceCacheManager.isEnabled) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_NO_CACHE
+        binding.webView.settings.cacheMode = cacheMode
+        binding.playerWebView.settings.cacheMode = cacheMode
         browseClient.updateSettingsBootstrap(binding.webView)
         playerClient.updateSettingsBootstrap(binding.playerWebView)
         browseClient.syncRuntimeSettingsAndStyles(binding.webView, force = true)

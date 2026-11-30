@@ -30,6 +30,18 @@
 
     function sanitizePlayerObj(obj) {
         if (!obj || typeof obj !== 'object' || !isAdblockEnabled()) return obj;
+        if (Array.isArray(obj)) {
+            for (var i = 0; i < obj.length; i++) {
+                var item = obj[i];
+                if (item && typeof item === 'object') {
+                    clearAdFields(item);
+                    if (item.playerResponse && typeof item.playerResponse === 'object') {
+                        clearAdFields(item.playerResponse);
+                    }
+                }
+            }
+            return obj;
+        }
         clearAdFields(obj);
         if (obj.playerResponse && typeof obj.playerResponse === 'object') {
             clearAdFields(obj.playerResponse);
@@ -58,13 +70,17 @@
         try { sanitizePlayerObj(window.ytInitialPlayerResponse); } catch (e2) {}
     }
 
-    // Sanitize /youtubei/v1/player in-place to avoid fetch clone + JSON.stringify double work
+    // Sanitize /youtubei/v1/player and /youtubei/v1/watch in-place to avoid fetch clone + JSON.stringify
     if (window.Response && Response.prototype && Response.prototype.json) {
         var originalResponseJson = Response.prototype.json;
         Response.prototype.json = function() {
             var url = this.url || '';
             var promise = originalResponseJson.apply(this, arguments);
-            if (!isAdblockEnabled() || url.indexOf('/youtubei/v1/player') === -1) return promise;
+            if (!isAdblockEnabled() ||
+                (url.indexOf('/youtubei/v1/player') === -1 && url.indexOf('/youtubei/v1/watch') === -1)
+            ) {
+                return promise;
+            }
             return promise.then(function(data) {
                 try { return sanitizePlayerObj(data); } catch (e) { return data; }
             });
