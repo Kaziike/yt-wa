@@ -20,12 +20,6 @@ import com.kaz.litetube.playback.PlaybackCoordinator
 import com.kaz.litetube.settings.AppSettings
 import java.util.UUID
 
-/**
- * Quản lý chuyên biệt Picture-in-Picture (PiP):
- * - Gắn mã xác thực phiên ngẫu nhiên (EXTRA_PIP_TOKEN) vào mọi PendingIntent của RemoteAction,
- *   ngăn chặn tuyệt đối ứng dụng bên thứ 3 giả mạo Broadcast điều khiển mặc dù dùng RECEIVER_EXPORTED cho SystemUI.
- * - Điều phối duy nhất 1 luồng vào/ra PiP sạch sẽ, không gọi lặp enterPipLayout 4 lần như trước.
- */
 class PipController(
     private val activity: AppCompatActivity,
     private val playerSheet: PlayerSheetController,
@@ -58,10 +52,7 @@ class PipController(
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.getStringExtra(EXTRA_PIP_TOKEN) != pipAuthToken) {
-                Log.w(TAG, "Từ chối broadcast PiP không hợp lệ (sai hoặc thiếu token).")
-                return
-            }
+            if (intent?.getStringExtra(EXTRA_PIP_TOKEN) != pipAuthToken) return
             when (intent.action) {
                 ACTION_PIP_HEADPHONES -> handleHeadphonesAction()
                 ACTION_PIP_PLAY -> {
@@ -224,7 +215,7 @@ class PipController(
                 try {
                     buildParams()?.let { activity.enterPictureInPictureMode(it) }
                 } catch (e: Exception) {
-                    Log.e(TAG, "enterPictureInPictureMode lỗi: ${e.message}")
+                    Log.e(TAG, "enterPictureInPictureMode failed: ${e.message}")
                     isInPipLayout = false
                     playerSheet.restoreFromPip(restoreMiniIfWasCollapsed = true, isFullscreen = fullscreenController.isFullscreen)
                 }
@@ -249,7 +240,6 @@ class PipController(
                     )
                 }
                 activity.lifecycle.currentState == Lifecycle.State.CREATED -> {
-                    // Đóng cửa sổ PiP bằng nút [X] -> dừng phát và tắt thông báo nền
                     wasInPipMode = false
                     dismissPipAndStopPlayback()
                 }
@@ -281,7 +271,6 @@ class PipController(
 
     fun onActivityStopped() {
         if (isInPipMode()) {
-            // Đang xem PiP mà khóa màn hình -> giữ âm thanh nền nếu bật Background Play
             playback.onBackgroundEntered(keepAudioAlive = AppSettings.isBackgroundPlayEnabled(activity))
             return
         }

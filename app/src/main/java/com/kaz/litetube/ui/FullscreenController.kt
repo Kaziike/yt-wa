@@ -9,11 +9,6 @@ import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import com.kaz.litetube.databinding.ActivityMainBinding
 
-/**
- * Quản lý chế độ xem video toàn màn hình (HTML5 CustomView) cho cả Player WebView và Browse WebView:
- * - Khôi phục SCREEN_ORIENTATION_UNSPECIFIED khi thoát thay vì khóa cứng màn hình dọc (PORTRAIT).
- * - Đảm bảo giải phóng sạch sẽ nếu đóng cửa sổ PiP khi đang ở trạng thái Fullscreen.
- */
 class FullscreenController(
     private val activity: Activity,
     private val binding: ActivityMainBinding,
@@ -30,9 +25,7 @@ class FullscreenController(
 
     fun enter(view: View?, callback: WebChromeClient.CustomViewCallback?) {
         if (view == null) return
-        if (customView != null) {
-            exit()
-        }
+        if (customView != null) exit()
 
         customView = view
         customViewCallback = callback

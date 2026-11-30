@@ -10,10 +10,6 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 
-/**
- * Quản lý cài đặt cấu hình cho LiteTube qua SharedPreferences,
- * đồng thời xử lý tính toán & dọn dẹp bộ nhớ đệm an toàn trên luồng nền (không chặn UI Thread).
- */
 object AppSettings {
     private const val PREFS_NAME = "youtube_lite_prefs"
 
@@ -25,9 +21,8 @@ object AppSettings {
     private val diskExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private fun getPrefs(context: Context): SharedPreferences {
-        return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    }
+    private fun getPrefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun isAdBlockEnabled(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_ADBLOCK, true)
@@ -66,9 +61,6 @@ object AppSettings {
         }.toString()
     }
 
-    /**
-     * Tính tổng dung lượng cache thực tế của ứng dụng (không cộng trùng yt_static_cache vì đã nằm trong cacheDir).
-     */
     fun getTotalCacheSizeBytes(context: Context): Long {
         val app = context.applicationContext
         var size = 0L
@@ -92,10 +84,6 @@ object AppSettings {
         }
     }
 
-    /**
-     * Xóa các file bên trong cacheDir & externalCacheDir mà KHÔNG xóa mất thư mục gốc cacheDir
-     * và KHÔNG xóa codeCacheDir đang sử dụng bởi hệ thống/Chromium, sau đó tái tạo yt_static_cache.
-     */
     fun clearAppCacheAsync(context: Context, onCleared: (String) -> Unit) {
         val app = context.applicationContext
         diskExecutor.execute {
@@ -113,9 +101,7 @@ object AppSettings {
     private fun clearDirectoryChildren(dir: File?) {
         if (dir == null || !dir.exists()) return
         dir.listFiles()?.forEach { child ->
-            try {
-                child.deleteRecursively()
-            } catch (_: Exception) {}
+            try { child.deleteRecursively() } catch (_: Exception) {}
         }
     }
 

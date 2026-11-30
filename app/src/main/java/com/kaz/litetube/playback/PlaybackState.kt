@@ -2,9 +2,6 @@ package com.kaz.litetube.playback
 
 import android.util.Rational
 
-/**
- * Trạng thái phát đa phương tiện bất biến duy nhất cho toàn bộ tầng Native.
- */
 data class PlaybackState(
     val isPlaying: Boolean = false,
     val videoId: String = "",

@@ -1,11 +1,3 @@
-/**
- * LITETUBE SHIELDS DEFUSER (EVENT-DRIVEN)
- * 1. Tẩy sạch metadata quảng cáo trong phản hồi InnerTube API (JSON.parse & fetch).
- * 2. Vượt quảng cáo ghép luồng SSAI theo sự kiện MutationObserver (không chạy setInterval mù,
- *    không bắt nhầm .video-ads rỗng, giữ nguyên tốc độ xem 1.25x/1.5x/2x của người dùng).
- * 3. Chống tự động ngắt âm thanh khi chạy nền / thu nhỏ PiP.
- * 4. Tự động bật tiếng video mới (Auto-Unmute) và đồng bộ trạng thái media theo DOM events.
- */
 (function() {
     'use strict';
 
@@ -28,23 +20,20 @@
             !!(window.__bravePip && typeof window.__bravePip.isActive === 'function' && window.__bravePip.isActive());
     }
 
-    // ==============================================================
-    // 1. TẨY SẠCH DỮ LIỆU QUẢNG CÁO (INNERTUBE API)
-    // ==============================================================
+    function clearAdFields(target) {
+        if (!target || typeof target !== 'object') return;
+        if (target.adPlacements !== undefined) delete target.adPlacements;
+        if (target.adSlots !== undefined) delete target.adSlots;
+        if (target.playerAds !== undefined) delete target.playerAds;
+        if (target.adBreakHeartbeatParams !== undefined) delete target.adBreakHeartbeatParams;
+    }
+
     function sanitizePlayerObj(obj) {
         if (!obj || typeof obj !== 'object' || !isAdblockEnabled()) return obj;
-
+        clearAdFields(obj);
         if (obj.playerResponse && typeof obj.playerResponse === 'object') {
-            delete obj.playerResponse.adPlacements;
-            delete obj.playerResponse.adSlots;
-            delete obj.playerResponse.playerAds;
-            delete obj.playerResponse.adBreakHeartbeatParams;
+            clearAdFields(obj.playerResponse);
         }
-        delete obj.adPlacements;
-        delete obj.adSlots;
-        delete obj.playerAds;
-        delete obj.adBreakHeartbeatParams;
-
         return obj;
     }
 
@@ -69,39 +58,19 @@
         try { sanitizePlayerObj(window.ytInitialPlayerResponse); } catch (e2) {}
     }
 
-    if (window.fetch) {
-        var originalFetch = window.fetch;
-        window.fetch = async function() {
-            var args = arguments;
-            var response = await originalFetch.apply(this, args);
-            if (!isAdblockEnabled()) return response;
-
-            var firstArg = args[0];
-            var url = firstArg ? (typeof firstArg === 'string' ? firstArg : (firstArg.url || '')) : '';
-            if (url && url.indexOf('/youtubei/v1/player') !== -1) {
-                try {
-                    var clone = response.clone();
-                    var json = await clone.json();
-                    var sanitized = sanitizePlayerObj(json);
-                    var cleanHeaders = new Headers(response.headers);
-                    cleanHeaders.delete('content-length');
-                    cleanHeaders.delete('content-encoding');
-                    return new Response(JSON.stringify(sanitized), {
-                        status: response.status,
-                        statusText: response.statusText,
-                        headers: cleanHeaders
-                    });
-                } catch (e) {
-                    return response;
-                }
-            }
-            return response;
+    // Sanitize /youtubei/v1/player in-place to avoid fetch clone + JSON.stringify double work
+    if (window.Response && Response.prototype && Response.prototype.json) {
+        var originalResponseJson = Response.prototype.json;
+        Response.prototype.json = function() {
+            var url = this.url || '';
+            var promise = originalResponseJson.apply(this, arguments);
+            if (!isAdblockEnabled() || url.indexOf('/youtubei/v1/player') === -1) return promise;
+            return promise.then(function(data) {
+                try { return sanitizePlayerObj(data); } catch (e) { return data; }
+            });
         };
     }
 
-    // ==============================================================
-    // 2. KHẮC CHẾ QUẢNG CÁO GHÉP LUỒNG (SSAI) — EVENT-DRIVEN
-    // ==============================================================
     var isAdPlaying = false;
     var savedVolume = 1.0;
     var savedPlaybackRate = 1.0;
@@ -121,14 +90,13 @@
         }
     }
 
-    // Chỉ nhận diện quảng cáo thật, TUYỆT ĐỐI KHÔNG bắt thẻ .video-ads rỗng
-    function isAdShowingNow() {
+    function isAdShowingNow(deepCheck) {
         var player = core.getPlayer();
-        if (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))) {
-            return true;
-        }
-        if (document.querySelector('.html5-video-player.ad-showing, .html5-video-player.ad-interrupting')) {
-            return true;
+        if (player) {
+            if (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')) {
+                return true;
+            }
+            if (!deepCheck) return false;
         }
         var skipBtn = document.querySelector(
             '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .videoAdUiSkipButton, .ytp-skip-ad-button'
@@ -167,7 +135,7 @@
         }
 
         var video = core.getMainVideo();
-        if (isAdShowingNow() && video) {
+        if (isAdShowingNow(true) && video) {
             if (!isAdPlaying) {
                 isAdPlaying = true;
                 savedVolume = isFinite(video.volume) && video.volume > 0 ? video.volume : 1.0;
@@ -179,7 +147,6 @@
             try {
                 video.muted = true;
                 video.playbackRate = 16.0;
-                // Chỉ nhảy đến cuối khi thời lượng là clip quảng cáo ngắn hợp lệ (<= 300s), tránh tua mất video chính/live
                 if (isFinite(video.duration) && video.duration > 0 && video.duration <= 300) {
                     video.currentTime = Math.max(0, video.duration - 0.1);
                 }
@@ -200,7 +167,6 @@
         }
     }
 
-    // Giám sát thay đổi class trên player bằng MutationObserver (0% CPU khi xem bình thường)
     var observedPlayer = null;
     var playerClassObserver = window.MutationObserver ? new MutationObserver(function() {
         handleAdTick();
@@ -219,9 +185,6 @@
         }
     }
 
-    // ==============================================================
-    // 3. DUY TRÌ ÂM THANH NỀN & CHỐNG AUTO-PAUSE (PLAYER_VIEW_TOO_SMALL)
-    // ==============================================================
     ['visibilitychange', 'webkitvisibilitychange', 'pagehide'].forEach(function(eventType) {
         window.addEventListener(eventType, function(e) {
             if (isBgPlayEnabled() || isPipMode()) {
@@ -257,13 +220,11 @@
             var st = core.state;
             var now = Date.now();
 
-            // 1. Thao tác chủ động từ người dùng hoặc lệnh pause hợp lệ
             if (st.userPaused === true || (st.allowPauseUntil > 0 && now < st.allowPauseUntil)) {
                 st.protectPlayUntil = 0;
                 return core.nativePauseFn.apply(this, arguments);
             }
 
-            // 2. Đang trong thời gian bảo vệ phát (chuyển PiP / mới bấm Play)
             if (st.protectPlayUntil > 0 && now < st.protectPlayUntil) {
                 return;
             }
@@ -271,55 +232,44 @@
             var inPip = isPipMode();
             var inBg = st.mode === 'BACKGROUND_AUDIO';
 
-            // 3. Đang xem trực tiếp trên màn hình chính -> cho phép YouTube Player điều khiển tự nhiên
             if (!inPip && !inBg) {
                 return core.nativePauseFn.apply(this, arguments);
             }
 
-            // 4. Đang ở nền nhưng người dùng đã tắt Phát nhạc nền
             if (inBg && !inPip && !isBgPlayEnabled()) {
                 return core.nativePauseFn.apply(this, arguments);
             }
-
-            // 5. Chặn mọi lệnh auto-pause của YouTube khi đang ở PiP hoặc chạy nền hợp lệ
         };
     }
 
-    // Ghi nhận thao tác chạm trực tiếp của người dùng lên trình phát
-    ['touchstart', 'pointerdown', 'mousedown'].forEach(function(type) {
-        window.addEventListener(type, function(e) {
-            if (isPipMode()) return;
-            var t = e.target;
-            if (!t || !t.closest) return;
+    window.addEventListener('pointerdown', function(e) {
+        if (isPipMode()) return;
+        var t = e.target;
+        if (!t || !t.closest) return;
 
-            var muteBtn = t.closest('.ytp-mute-button');
-            if (muteBtn) {
-                var v = core.getMainVideo();
-                if (v) {
-                    userMutedVideo = !v.muted;
-                    if (userMutedVideo) {
-                        document.documentElement.setAttribute('data-litetube-user-muted', '1');
-                    } else {
-                        document.documentElement.removeAttribute('data-litetube-user-muted');
-                    }
+        if (t.closest('.ytp-mute-button')) {
+            var v = core.getMainVideo();
+            if (v) {
+                userMutedVideo = !v.muted;
+                if (userMutedVideo) {
+                    document.documentElement.setAttribute('data-litetube-user-muted', '1');
+                } else {
+                    document.documentElement.removeAttribute('data-litetube-user-muted');
                 }
             }
+        }
 
-            if (t.closest('#movie_player, .html5-video-player, #player-container-id, #player, .player-container, ytm-player, .player-controls-content, .player-controls-background-container')) {
-                core.state.lastUserTouchAt = Date.now();
-                core.state.protectPlayUntil = 0;
-                core.state.playPendingUntil = 0;
-                core.state.allowPauseUntil = Date.now() + 1500;
-            }
-        }, true);
-    });
+        if (t.closest('#movie_player, .html5-video-player, #player-container-id, #player, .player-container, ytm-player, .player-controls-content, .player-controls-background-container')) {
+            core.state.lastUserTouchAt = Date.now();
+            core.state.protectPlayUntil = 0;
+            core.state.playPendingUntil = 0;
+            core.state.allowPauseUntil = Date.now() + 1500;
+        }
+    }, true);
 
-    // ==============================================================
-    // 4. AUTO-UNMUTE TỨC THÌ TỪ LÚC NẠP LUỒNG (KHÔNG CHỜ NÚT HIỆN LÊN MÀN HÌNH)
-    // ==============================================================
     function tryAutoUnmute() {
         try {
-            if (isAdPlaying || isAdShowingNow()) return;
+            if (isAdPlaying || isAdShowingNow(false)) return;
 
             var video = core.getMainVideo();
             if (!video) return;
@@ -335,11 +285,26 @@
 
             if (userMutedVideo) return;
 
-            // Tìm nút unmute kể cả khi đã bị base_ux.css ẩn (opacity: 0) để kích hoạt trạng thái âm thanh nội bộ của YouTube
+            var player = core.getPlayer();
+            var playerMuted = false;
+            try {
+                playerMuted = !!(player && typeof player.isMuted === 'function' && player.isMuted());
+            } catch (eM) {}
+
+            if (!video.muted && video.volume > 0 && !playerMuted) {
+                if (video.currentTime > 1.0 && !video.paused) {
+                    autoUnmuteWindowUntil = 0;
+                }
+                return;
+            }
+
             var unmuteBtn = document.querySelector(
                 '.ytp-unmute:not(.ytp-mute-button), button.ytp-unmute:not(.ytp-mute-button), ' +
-                '.ytm-unmute-button:not(.ytp-mute-button), button[aria-label*="Tap to unmute" i]:not(.ytp-mute-button), ' +
-                'button[aria-label*="Nhấn để bật tiếng" i]:not(.ytp-mute-button), button[aria-label*="Bật tiếng" i]:not(.ytp-mute-button)'
+                '.ytm-unmute-button:not(.ytp-mute-button), ytm-sound-off-button-renderer, ' +
+                'button[aria-label*="Tap to unmute" i]:not(.ytp-mute-button), ' +
+                'button[aria-label*="Nhấn để bật tiếng" i]:not(.ytp-mute-button), ' +
+                'button[aria-label*="Ấn để bật tiếng" i]:not(.ytp-mute-button), ' +
+                'button[aria-label*="Bật tiếng" i]:not(.ytp-mute-button)'
             );
 
             if (!unmuteBtn && Date.now() >= autoUnmuteWindowUntil) return;
@@ -347,10 +312,9 @@
             if (video.muted) video.muted = false;
             if (video.volume === 0) video.volume = 1.0;
 
-            var player = core.getPlayer();
             if (player) {
                 try {
-                    if (typeof player.isMuted === 'function' && player.isMuted() && typeof player.unMute === 'function') {
+                    if (playerMuted && typeof player.unMute === 'function') {
                         player.unMute();
                     }
                     if (typeof player.getVolume === 'function' && player.getVolume() === 0 && typeof player.setVolume === 'function') {
@@ -359,16 +323,13 @@
                 } catch (ePl) {}
             }
 
-            if (unmuteBtn && (video.muted || Date.now() < autoUnmuteWindowUntil)) {
+            if (unmuteBtn && (video.muted || playerMuted)) {
                 try { unmuteBtn.click(); } catch (eClick) {}
                 if (video.muted) video.muted = false;
             }
         } catch (e) {}
     }
 
-    // ==============================================================
-    // 5. ĐỒNG BỘ MEDIA STATE THEO SỰ KIỆN THỰC TẾ (0% CPU KHI IDLE)
-    // ==============================================================
     ['loadstart', 'loadeddata', 'canplay'].forEach(function(eventType) {
         document.addEventListener(eventType, function(e) {
             if (e.target && e.target.tagName === 'VIDEO') {
@@ -376,6 +337,7 @@
             }
         }, true);
     });
+
     ['play', 'playing'].forEach(function(eventType) {
         document.addEventListener(eventType, function(e) {
             if (e.target && e.target.tagName === 'VIDEO') {
@@ -394,6 +356,7 @@
                 attachPlayerObserver();
                 handleAdTick();
                 tryAutoUnmute();
+                core.syncWatchLayout();
                 core.syncMediaState(true);
             }
         }, true);
@@ -401,16 +364,15 @@
 
     document.addEventListener('timeupdate', function(e) {
         if (e.target && e.target.tagName === 'VIDEO' && !e.target.paused) {
-            if (Date.now() < autoUnmuteWindowUntil && !userMutedVideo) {
+            if (autoUnmuteWindowUntil > 0 && Date.now() < autoUnmuteWindowUntil && !userMutedVideo) {
                 tryAutoUnmute();
             }
-            // core.syncMediaState tự động tiết lưu >= 950ms khi signature không đổi
             core.syncMediaState(false);
         }
     }, true);
 
     document.addEventListener('volumechange', function(e) {
-        if (e.target && e.target.tagName === 'VIDEO' && Date.now() < autoUnmuteWindowUntil && !userMutedVideo) {
+        if (e.target && e.target.tagName === 'VIDEO' && autoUnmuteWindowUntil > 0 && Date.now() < autoUnmuteWindowUntil && !userMutedVideo) {
             tryAutoUnmute();
         }
     }, true);

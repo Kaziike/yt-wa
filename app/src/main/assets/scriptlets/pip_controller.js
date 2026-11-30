@@ -1,10 +1,3 @@
-/**
- * LITETUBE PIP & PLAYBACK CONTROLLER
- * - Cô lập tuyệt đối thẻ <video> khi và chỉ khi Native Android kích hoạt PiP (không tự đoán theo
- *   kích thước màn hình, tránh lỗi đen hình khi chia đôi màn hình Split-Screen).
- * - Dùng width:100% / height:100% neo trực tiếp vào khung fixed inset:0 kèm reset scroll (0,0)
- *   và lắng nghe sự kiện resize để khớp 100% khung hình ngay cả khi chuyển trực tiếp từ MiniPlayer sang PiP.
- */
 (function() {
     'use strict';
 
@@ -142,12 +135,8 @@
         core.syncMediaState(false);
     }
 
-    // Khi WebView đổi kích thước từ khung khóa MiniPlayer (full màn hình) về khung nhỏ của PiP,
-    // sự kiện resize sẽ cập nhật lại ngay bố cục cô lập để video luôn lấp đầy 100% cửa sổ PiP.
     window.addEventListener('resize', function() {
-        if (active) {
-            applyIsolation();
-        }
+        if (active) applyIsolation();
     }, true);
 
     function startObserver() {
@@ -211,6 +200,7 @@
             }
 
             core.wakePlayerControls();
+            core.syncWatchLayout();
             return 'resync:' + (actuallyPlaying ? 'playing' : 'paused');
         } catch (e) {
             return 'resync:error';
@@ -306,6 +296,7 @@
         }
 
         core.wakePlayerControls();
+        core.syncWatchLayout();
         schedule(resyncPlayerState, 200);
         schedule(resyncPlayerState, 900);
         core.syncMediaState(true);
@@ -321,7 +312,7 @@
 
         try {
             var apiPlayer = core.getPlayer();
-            if (!active && apiPlayer && typeof apiPlayer.playVideo === 'function') {
+            if (apiPlayer && typeof apiPlayer.playVideo === 'function') {
                 apiPlayer.playVideo();
             }
         } catch (eApi) {}
@@ -347,7 +338,7 @@
         core.state.userPaused = true;
         core.state.protectPlayUntil = 0;
         core.state.playPendingUntil = 0;
-        core.state.allowPauseUntil = Date.now() + 1000;
+        core.state.allowPauseUntil = Date.now() + 1400;
 
         try {
             var apiPlayer = core.getPlayer();
@@ -356,10 +347,19 @@
             }
         } catch (eApi) {}
 
-        var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
+        var videos = document.querySelectorAll('video');
         for (var i = 0; i < videos.length; i++) {
             core.nativePause(videos[i]);
         }
+
+        schedule(function() {
+            if (!core.state.userPaused) return;
+            var all = document.querySelectorAll('video');
+            for (var j = 0; j < all.length; j++) {
+                if (!all[j].paused) core.nativePause(all[j]);
+            }
+            core.syncMediaState(true);
+        }, 180);
 
         core.syncMediaState(true);
         return videos.length ? 'pause' : 'pause(no-video)';
@@ -494,10 +494,8 @@
     }
 
     function setBackground(isBg) {
-        if (isBg) {
-            if (!active) core.setMode('BACKGROUND_AUDIO');
-        } else {
-            if (!active) core.setMode('FOREGROUND');
+        if (!active) {
+            core.setMode(isBg ? 'BACKGROUND_AUDIO' : 'FOREGROUND');
         }
         return isBg ? 'bg:on' : 'bg:off';
     }

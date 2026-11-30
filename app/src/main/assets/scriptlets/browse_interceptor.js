@@ -1,11 +1,3 @@
-/**
- * LITETUBE BROWSE INTERCEPTOR, PRECONNECT & SELECT_SITE SETTINGS
- * 1. Preconnect / DNS-prefetch các CDN cốt lõi của YouTube (khi bật preloadCache).
- * 2. Nhét mục "Cài đặt LiteTube" vào trang m.youtube.com/select_site (chỉ bật MutationObserver
- *    khi đang ở đúng route select_site, ngắt ngay sau khi chèn xong để không tốn CPU).
- * 3. Khi ở Browse WebView (window.__liteTubeIsBrowse === true): chặn click & SPA pushState
- *    sang /watch để mở trên lớp Player nổi mà giữ nguyên feed trang chủ.
- */
 (function() {
     'use strict';
 
@@ -14,7 +6,6 @@
 
     var core = window.__liteTube;
 
-    // 1. Preconnect hints
     function installPreconnectHints() {
         try {
             if (core && core.state.settings.preloadCache === false) return;
@@ -49,7 +40,8 @@
         installPreconnectHints();
     }
 
-    // 2. Mục "Cài đặt LiteTube" trong trang /select_site
+    if (!window.__liteTubeIsBrowse) return;
+
     var selectSiteObserver = null;
 
     function stopSelectSiteObserver() {
@@ -171,14 +163,12 @@
         checkRouteForSelectSite();
     }
 
-    // 3. Bộ chặn SPA Watch Router (chỉ hoạt động trên Browse WebView)
     function isWatchUrl(url) {
         if (!url || typeof url !== 'string') return false;
         return url.indexOf('/watch') !== -1 && url.indexOf('/shorts/') === -1;
     }
 
     function dispatchWatchUrl(url) {
-        if (!window.__liteTubeIsBrowse) return false;
         if (!url || typeof url !== 'string') return false;
         var fullUrl = url;
         if (fullUrl.indexOf('http') !== 0) {
@@ -197,9 +187,7 @@
         history.pushState = function(stateObj, title, url) {
             if (url) {
                 var s = String(url);
-                if (window.__liteTubeIsBrowse && isWatchUrl(s) && dispatchWatchUrl(s)) {
-                    return;
-                }
+                if (isWatchUrl(s) && dispatchWatchUrl(s)) return;
                 setTimeout(checkRouteForSelectSite, 50);
             }
             return origPushState.apply(history, arguments);
@@ -209,74 +197,49 @@
         history.replaceState = function(stateObj, title, url) {
             if (url) {
                 var s = String(url);
-                if (window.__liteTubeIsBrowse && isWatchUrl(s) && dispatchWatchUrl(s)) {
-                    return;
-                }
+                if (isWatchUrl(s) && dispatchWatchUrl(s)) return;
                 setTimeout(checkRouteForSelectSite, 50);
             }
             return origReplaceState.apply(history, arguments);
         };
     } catch (e) {}
 
-    if (window.__liteTubeIsBrowse) {
-        document.addEventListener('click', function(e) {
-            try {
-                var el = e.target;
-                if (!el || !el.closest) return;
+    document.addEventListener('click', function(e) {
+        try {
+            var el = e.target;
+            if (!el || !el.closest) return;
 
-                var anchor = el.closest('a');
-                if (anchor && anchor.href && isWatchUrl(anchor.href)) {
+            var anchor = el.closest('a');
+            if (anchor && anchor.href && isWatchUrl(anchor.href)) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                dispatchWatchUrl(anchor.href);
+                return;
+            }
+
+            var videoContainer = el.closest(
+                'ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-item-section-renderer, ytm-media-item'
+            );
+            if (videoContainer) {
+                var innerA = videoContainer.querySelector('a[href*="/watch"]');
+                if (innerA && innerA.href && isWatchUrl(innerA.href)) {
                     e.preventDefault();
                     e.stopPropagation();
                     e.stopImmediatePropagation();
-                    dispatchWatchUrl(anchor.href);
-                    return;
+                    dispatchWatchUrl(innerA.href);
                 }
+            }
+        } catch (err) {}
+    }, true);
 
-                var videoContainer = el.closest(
-                    'ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-item-section-renderer, ytm-media-item'
-                );
-                if (videoContainer) {
-                    var innerA = videoContainer.querySelector('a[href*="/watch"]');
-                    if (innerA && innerA.href && isWatchUrl(innerA.href)) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        e.stopImmediatePropagation();
-                        dispatchWatchUrl(innerA.href);
-                    }
-                }
-            } catch (err) {}
-        }, true);
-
-        window.addEventListener('yt-navigate', function(e) {
-            try {
-                if (e && e.detail && e.detail.url && isWatchUrl(e.detail.url)) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    dispatchWatchUrl(e.detail.url);
-                }
-            } catch (err) {}
-        }, true);
-    } else {
-        // 4. Trên Player WebView: bấm vào Logo YouTube ở thanh topbar sẽ thu nhỏ trình phát thành MiniPlayer
-        document.addEventListener('click', function(e) {
-            try {
-                var el = e.target;
-                if (!el || !el.closest) return;
-                var inTopbar = el.closest('ytm-mobile-topbar-renderer, #header-bar, header.mobile-topbar-header');
-                if (!inTopbar) return;
-                var logoHit = el.closest(
-                    'ytm-home-logo, .mobile-topbar-header-endpoint, .logo-in-player-endpoint, #home-icon, .mobile-topbar-logo, a[href="/"]'
-                );
-                if (logoHit) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    e.stopImmediatePropagation();
-                    if (window.AndroidBridge && typeof window.AndroidBridge.minimizePlayer === 'function') {
-                        window.AndroidBridge.minimizePlayer();
-                    }
-                }
-            } catch (err) {}
-        }, true);
-    }
+    window.addEventListener('yt-navigate', function(e) {
+        try {
+            if (e && e.detail && e.detail.url && isWatchUrl(e.detail.url)) {
+                e.preventDefault();
+                e.stopPropagation();
+                dispatchWatchUrl(e.detail.url);
+            }
+        } catch (err) {}
+    }, true);
 })();

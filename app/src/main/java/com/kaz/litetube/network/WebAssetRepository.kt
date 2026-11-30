@@ -4,10 +4,6 @@ import android.content.Context
 import android.util.Base64
 import android.util.Log
 
-/**
- * Kho lưu trữ tập trung các file Scriptlet & CSS trong bộ nhớ.
- * Chỉ đọc file từ đĩa đúng 1 lần duy nhất cho cả ứng dụng.
- */
 object WebAssetRepository {
     private const val TAG = "WebAssetRepository"
 
@@ -65,16 +61,11 @@ object WebAssetRepository {
         return try {
             context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
-            Log.e(TAG, "Không đọc được asset $path: ${e.message}")
+            Log.e(TAG, "Failed to read asset $path: ${e.message}")
             ""
         }
     }
 
-    /**
-     * Đóng gói CSS qua Base64 + TextDecoder gán vào textContent (tuân thủ TrustedHTML CSP).
-     * Dùng MutationObserver trên document tại DOCUMENT_START để gắn <style> ngay micro-giây thẻ <html>
-     * vừa khởi tạo (0ms FOUC, không bị nháy thanh header hoặc nút unmute trước khi video phát).
-     */
     private fun buildTrustedCssInjector(
         styleId: String,
         rawCss: String,

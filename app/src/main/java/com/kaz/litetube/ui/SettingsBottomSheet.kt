@@ -1,18 +1,13 @@
 package com.kaz.litetube.ui
 
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.kaz.litetube.R
 import com.kaz.litetube.databinding.DialogSettingsBinding
 import com.kaz.litetube.network.AdBlockEngine
 import com.kaz.litetube.network.WebResourceCacheManager
 import com.kaz.litetube.settings.AppSettings
-import com.google.android.material.bottomsheet.BottomSheetDialog
 
-/**
- * Hộp thoại Cài đặt BottomSheet sử dụng ViewBinding:
- * - Tính toán và xóa bộ nhớ đệm hoàn toàn bất đồng bộ trên luồng nền (không gây giật UI).
- * - Đồng bộ tức thì cấu hình xuống AdBlockEngine, WebResourceCacheManager, PiP và cả 2 WebView.
- */
 object SettingsBottomSheet {
 
     fun show(
@@ -80,9 +75,7 @@ object SettingsBottomSheet {
             onReloadActiveWebView()
         }
 
-        binding.btnCloseSettings.setOnClickListener {
-            dialog.dismiss()
-        }
+        binding.btnCloseSettings.setOnClickListener { dialog.dismiss() }
 
         dialog.show()
     }

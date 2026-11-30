@@ -10,15 +10,10 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import com.kaz.litetube.databinding.ActivityMainBinding
+import com.kaz.litetube.network.UrlUtils
 import com.kaz.litetube.playback.PlaybackState
 import kotlin.math.abs
 
-/**
- * Quản lý chuyên biệt Tầng Phát Video Trượt (Sliding Video Player Sheet & MiniPlayer):
- * - Hỗ trợ kéo từ trên xuống trên TOÀN BỘ khu vực video (và thanh topbar) thông qua DraggablePlayerLayout,
- *   hoặc chạm vào Logo YouTube bên trái thanh topbar để thu nhỏ về MiniPlayer.
- * - Bảo toàn nguyên vẹn thao tác chạm điều khiển video, tua ngang seekbar và cuộn danh sách gợi ý bên dưới.
- */
 class PlayerSheetController(
     private val binding: ActivityMainBinding,
     private val resources: Resources,
@@ -53,14 +48,12 @@ class PlayerSheetController(
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupGestures() {
-        // Kéo vuốt xuống trên toàn bộ khu vực video & thanh topbar để thu về MiniPlayer
         binding.playerPanel.canDragDown = {
             state == PanelState.EXPANDED && !isInPipMode
         }
         binding.playerPanel.videoZoneBottomProvider = {
             val w = binding.playerPanel.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-            val defaultZoneBottom = dpToPx(52f) + w * 9f / 16f
-            maxOf(defaultZoneBottom, measuredVideoBottomPx)
+            maxOf(w * 9f / 16f, measuredVideoBottomPx)
         }
         binding.playerPanel.onDragOffset = { deltaY ->
             if (state == PanelState.EXPANDED && !isInPipMode) {
@@ -69,15 +62,10 @@ class PlayerSheetController(
         }
         binding.playerPanel.onDragFinished = { shouldCollapse ->
             if (state == PanelState.EXPANDED && !isInPipMode) {
-                if (shouldCollapse) {
-                    collapse()
-                } else {
-                    expand(fromDragSnapBack = true)
-                }
+                if (shouldCollapse) collapse() else expand(fromDragSnapBack = true)
             }
         }
 
-        // Chạm hoặc vuốt ngược lên trên thanh MiniPlayer để bung to lại
         var miniStartX = 0f
         var miniStartY = 0f
         var miniSwipedUp = false
@@ -116,16 +104,18 @@ class PlayerSheetController(
             }
         }
 
-        binding.btnMiniPlayerPlayPause.setOnClickListener {
-            onRequestTogglePlayPause()
-        }
-
-        binding.btnMiniPlayerClose.setOnClickListener {
-            close()
-        }
+        binding.btnMiniPlayerPlayPause.setOnClickListener { onRequestTogglePlayPause() }
+        binding.btnMiniPlayerClose.setOnClickListener { close() }
     }
 
     fun open(watchUrl: String) {
+        val targetId = UrlUtils.extractVideoId(watchUrl)
+        val currentId = UrlUtils.extractVideoId(binding.playerWebView.url)
+        if (state != PanelState.HIDDEN && targetId.isNotEmpty() && targetId == currentId) {
+            if (state == PanelState.COLLAPSED) expand()
+            return
+        }
+
         clearPendingLayoutListener()
         clearPipViewportListener()
         isInPipMode = false
@@ -319,9 +309,7 @@ class PlayerSheetController(
         binding.progressBar.visibility = View.GONE
         binding.swipeRefreshLayout.isEnabled = false
 
-        if (state == PanelState.HIDDEN) {
-            return
-        }
+        if (state == PanelState.HIDDEN) return
 
         if (state == PanelState.COLLAPSED) {
             wasCollapsedBeforePip = true
@@ -483,12 +471,11 @@ class PlayerSheetController(
         val miniH = dpToPx(64f)
         val boxW = dpToPx(104f)
         val boxH = dpToPx(58f)
-        val boxLeft = dpToPx(3f) // Khớp khít viền 3dp của bg_miniplayer_video_mask (3 + 104 + 3 = 110dp)
+        val boxLeft = dpToPx(3f)
         val targetY = (fullH - bottomNavH - miniH).coerceAtLeast(0f)
 
-        // Mặc định: player nằm ngay dưới thanh topbar 48dp, tỉ lệ 16:9
         var vLeft = 0f
-        var vTop = dpToPx(48f)
+        var vTop = 0f
         var vW = fullW.toFloat().coerceAtLeast(1f)
         var vH = vW * 9f / 16f
         if (rect != null) {

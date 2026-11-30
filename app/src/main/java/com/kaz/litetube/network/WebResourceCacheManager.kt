@@ -18,25 +18,21 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 
-/**
- * Quản lý lưu đệm tài nguyên tĩnh (Static Asset Cache) 2 tầng (Memory LRU + Disk Cache):
- * - Chống tải trùng lặp đồng thời (Single-flight deduplication) giữa 2 WebView.
- * - Hỗ trợ nén Gzip và kiểm tra Content-Length trước khi đọc để tránh tải đúp các bundle quá khổ.
- * - Xác thực MIME Type nghiêm ngặt nhằm chống lỗi Captive Portal lưu trang HTML lỗi vào cache 7 ngày.
- * - Theo dõi dung lượng đĩa bằng AtomicLong thay vì quét listFiles() trên luồng mạng.
- */
 object WebResourceCacheManager {
     private const val TAG = "WebResourceCache"
 
     @Volatile
     var isEnabled: Boolean = true
 
-    private const val MAX_MEMORY_CACHE_BYTES = 12 * 1024 * 1024     // 12MB RAM
-    private const val MAX_DISK_CACHE_BYTES = 50L * 1024 * 1024      // 50MB Disk
-    private const val TARGET_DISK_CACHE_BYTES = 40L * 1024 * 1024   // 40MB sau khi cắt tỉa
-    private const val MAX_FILE_SIZE_BYTES = 4 * 1024 * 1024         // 4MB / file
-    private const val CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000       // 7 ngày
+    private const val MAX_MEMORY_CACHE_BYTES = 12 * 1024 * 1024
+    private const val MAX_DISK_CACHE_BYTES = 50L * 1024 * 1024
+    private const val TARGET_DISK_CACHE_BYTES = 40L * 1024 * 1024
+    private const val MAX_FILE_SIZE_BYTES = 4 * 1024 * 1024
+    private const val CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
+    private const val TOUCH_INTERVAL_MS = 60L * 60 * 1000
     const val CACHE_DIR_NAME = "yt_static_cache"
+
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
 
     data class CachedResource(
         val mimeType: String,
@@ -107,25 +103,19 @@ object WebResourceCacheManager {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
-            val dir = ensureCacheDir(context)
+            ensureCacheDir(context)
             initialized = true
             ioExecutor.execute {
                 warmupDns()
                 trimDiskCache()
             }
-            Log.d(TAG, "Đã khởi tạo WebResourceCacheManager (Dir: ${dir.absolutePath})")
         }
     }
 
-    /**
-     * Đảm bảo thư mục cache luôn tồn tại (kể cả sau khi người dùng xóa bộ nhớ đệm ứng dụng).
-     */
     fun ensureCacheDir(context: Context): File {
         val app = context.applicationContext
         val dir = diskCacheDir ?: File(app.cacheDir, CACHE_DIR_NAME).also { diskCacheDir = it }
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
+        if (!dir.exists()) dir.mkdirs()
         return dir
     }
 
@@ -165,9 +155,7 @@ object WebResourceCacheManager {
             return false
         }
 
-        if (!ALLOWED_HOSTS.contains(host)) {
-            return false
-        }
+        if (!ALLOWED_HOSTS.contains(host)) return false
 
         val matchesPattern = STATIC_PATH_PATTERNS.any { lowerPath.contains(it) }
         val matchesExtension = STATIC_EXTENSIONS.any { lowerPath.endsWith(it) }
@@ -183,9 +171,6 @@ object WebResourceCacheManager {
         return isCacheableStaticUrl(url)
     }
 
-    /**
-     * Kiểm tra MIME Type trả về có hợp lệ với tài nguyên tĩnh không (chống Captive Portal trả text/html 200 OK).
-     */
     internal fun isCompatibleMimeType(url: String, mimeType: String): Boolean {
         val lowerMime = mimeType.lowercase(Locale.ROOT)
         if (lowerMime.contains("text/html") || lowerMime.contains("application/xhtml")) {
@@ -222,11 +207,13 @@ object WebResourceCacheManager {
 
     private fun sha256(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-        val sb = StringBuilder(digest.size * 2)
-        for (b in digest) {
-            sb.append(String.format(Locale.ROOT, "%02x", b))
+        val chars = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            chars[i * 2] = HEX_CHARS[v ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[v and 0x0F]
         }
-        return sb.toString()
+        return String(chars)
     }
 
     fun intercept(request: WebResourceRequest?): WebResourceResponse? {
@@ -243,7 +230,6 @@ object WebResourceCacheManager {
             return createWebResourceResponse(cached, requestOrigin)
         }
 
-        // Single-flight lock theo từng key để tránh 2 WebView tải đúp cùng lúc
         val lock = inFlightLocks.computeIfAbsent(key) { Any() }
         try {
             synchronized(lock) {
@@ -292,37 +278,24 @@ object WebResourceCacheManager {
             }
             conn.setRequestProperty("Accept-Encoding", "gzip")
 
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-                return null
-            }
-
-            // Kiểm tra trước kích thước để không tải về RAM rồi vứt bỏ nếu vượt ngưỡng 4MB
-            val declaredLength = conn.contentLengthLong
-            if (declaredLength > MAX_FILE_SIZE_BYTES) {
-                return null
-            }
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+            if (conn.contentLengthLong > MAX_FILE_SIZE_BYTES) return null
 
             val (mimeType, encoding) = parseContentType(conn.contentType, url)
-            if (!isCompatibleMimeType(url, mimeType)) {
-                return null
-            }
+            if (!isCompatibleMimeType(url, mimeType)) return null
 
             val isGzip = "gzip".equals(conn.contentEncoding, ignoreCase = true)
             val stream = if (isGzip) GZIPInputStream(conn.inputStream) else conn.inputStream
             val bytes = stream.use { input -> readBoundedBytes(input, MAX_FILE_SIZE_BYTES) } ?: return null
 
             if (bytes.isNotEmpty()) {
-                val cached = CachedResource(
-                    mimeType = mimeType,
-                    encoding = encoding,
-                    data = bytes
-                )
+                val cached = CachedResource(mimeType = mimeType, encoding = encoding, data = bytes)
                 memoryCache.put(key, cached)
-                saveToDisk(key, cached)
+                ioExecutor.execute { saveToDisk(key, cached) }
                 return cached
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Lỗi nạp tài nguyên tĩnh ($url): ${e.message}")
+            Log.w(TAG, "Failed to fetch static asset ($url): ${e.message}")
         } finally {
             try {
                 connection?.disconnect()
@@ -339,9 +312,7 @@ object WebResourceCacheManager {
             val read = input.read(buffer)
             if (read < 0) break
             total += read
-            if (total > maxBytes) {
-                return null
-            }
+            if (total > maxBytes) return null
             out.write(buffer, 0, read)
         }
         return out.toByteArray()
@@ -384,9 +355,7 @@ object WebResourceCacheManager {
         val binFile = File(dir, "$key.bin")
         val metaFile = File(dir, "$key.meta")
 
-        if (!binFile.exists() || !metaFile.exists()) {
-            return null
-        }
+        if (!binFile.exists() || !metaFile.exists()) return null
 
         try {
             val metaJson = JSONObject(metaFile.readText(Charsets.UTF_8))
@@ -404,15 +373,15 @@ object WebResourceCacheManager {
             val mimeType = metaJson.optString("mimeType", "application/octet-stream")
             val encoding = metaJson.optString("encoding").ifEmpty { null }
             val bytes = binFile.readBytes()
-            binFile.setLastModified(now)
+            if (now - binFile.lastModified() > TOUCH_INTERVAL_MS) {
+                ioExecutor.execute {
+                    try { binFile.setLastModified(now) } catch (_: Exception) {}
+                }
+            }
 
-            return CachedResource(
-                mimeType = mimeType,
-                encoding = encoding,
-                data = bytes
-            )
+            return CachedResource(mimeType = mimeType, encoding = encoding, data = bytes)
         } catch (e: Exception) {
-            Log.w(TAG, "Lỗi đọc disk cache ($key): ${e.message}")
+            Log.w(TAG, "Failed to read disk cache ($key): ${e.message}")
             binFile.delete()
             metaFile.delete()
             return null
@@ -422,9 +391,7 @@ object WebResourceCacheManager {
     private fun saveToDisk(key: String, cached: CachedResource) {
         val dir = diskCacheDir ?: return
         try {
-            if (!dir.exists()) {
-                dir.mkdirs()
-            }
+            if (!dir.exists()) dir.mkdirs()
             val tid = Thread.currentThread().id
             val tempBin = File(dir, "$key.$tid.bin.tmp")
             val finalBin = File(dir, "$key.bin")
@@ -454,17 +421,17 @@ object WebResourceCacheManager {
             val addedBytes = (cached.data.size + metaBytes.size).toLong() - previousBytes
             val estimatedTotal = addDiskDelta(addedBytes)
             if (estimatedTotal > MAX_DISK_CACHE_BYTES) {
-                ioExecutor.execute { trimDiskCache() }
+                trimDiskCache()
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Lỗi ghi disk cache ($key): ${e.message}")
+            Log.w(TAG, "Failed to save disk cache ($key): ${e.message}")
         }
     }
 
     private fun addDiskDelta(delta: Long): Long {
-        val current = diskSizeBytes.get()
-        if (current < 0L) return 0L
-        return diskSizeBytes.addAndGet(delta).coerceAtLeast(0L)
+        return diskSizeBytes.updateAndGet { current ->
+            if (current < 0L) 0L else (current + delta).coerceAtLeast(0L)
+        }
     }
 
     @Synchronized
@@ -519,7 +486,7 @@ object WebResourceCacheManager {
             }
             diskSizeBytes.set(totalSize.coerceAtLeast(0L))
         } catch (e: Exception) {
-            Log.w(TAG, "Lỗi dọn dẹp disk cache: ${e.message}")
+            Log.w(TAG, "Failed to trim disk cache: ${e.message}")
         }
     }
 
@@ -529,9 +496,8 @@ object WebResourceCacheManager {
             val dir = ensureCacheDir(context)
             dir.listFiles()?.forEach { it.deleteRecursively() }
             diskSizeBytes.set(0L)
-            Log.d(TAG, "Đã xóa toàn bộ WebResourceCache (Memory + Disk)")
         } catch (e: Exception) {
-            Log.e(TAG, "Lỗi xóa cache: ${e.message}")
+            Log.e(TAG, "Failed to clear cache: ${e.message}")
         }
     }
 

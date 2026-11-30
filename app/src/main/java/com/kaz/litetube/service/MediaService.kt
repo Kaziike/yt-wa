@@ -30,13 +30,6 @@ import java.net.URL
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-/**
- * Foreground Service chuẩn Android Media Control:
- * - Giao tiếp nội bộ trực tiếp qua CommandListener (không phát Broadcast ra toàn hệ thống).
- * - Hiển thị Notification MediaStyle với icon đơn sắc chuẩn ic_stat_litetube và ảnh bìa thumbnail.
- * - Tự động tạm dừng khi rút tai nghe / ngắt Bluetooth (ACTION_AUDIO_BECOMING_NOISY).
- * - Đảm bảo gọi startForeground() tức thì khi nhận ACTION_START, tránh ForegroundServiceDidNotStartInTimeException.
- */
 class MediaService : Service() {
 
     interface CommandListener {
@@ -67,9 +60,10 @@ class MediaService : Service() {
         private const val CHANNEL_ID = "youtube_playback_channel"
         private const val NOTIFICATION_ID = 2024
         private const val REQUEST_CODE_PREV = 2001
-        private const val REQUEST_CODE_PLAY_PAUSE = 2002
+        private const val REQUEST_CODE_PAUSE = 2002
         private const val REQUEST_CODE_NEXT = 2003
-        private const val WAKELOCK_TIMEOUT_MS = 3 * 60 * 60 * 1000L // 3 giờ, tự làm mới khi đổi bài
+        private const val REQUEST_CODE_PLAY = 2004
+        private const val WAKELOCK_TIMEOUT_MS = 3 * 60 * 60 * 1000L
 
         private val THUMBNAIL_NAMES = listOf("maxresdefault", "hq720", "mqdefault", "hqdefault")
         private const val THUMBNAIL_MAX_WIDTH = 640
@@ -89,6 +83,16 @@ class MediaService : Service() {
     private var isPlaying = true
     private var positionMs = 0L
     private var durationMs = -1L
+
+    private var lastMetaTitle: String? = null
+    private var lastMetaChannel: String? = null
+    private var lastMetaDurationMs: Long = Long.MIN_VALUE
+    private var lastMetaArt: Bitmap? = null
+
+    private var lastNotifTitle: String? = null
+    private var lastNotifChannel: String? = null
+    private var lastNotifPlaying: Boolean? = null
+    private var lastNotifArt: Bitmap? = null
 
     private var currentVideoId: String? = null
     private var artBitmap: Bitmap? = null
@@ -200,7 +204,7 @@ class MediaService : Service() {
         isPlaying = playing
         syncWakeLockAndNoisyReceiver()
         updatePlaybackState()
-        updateNotification(forceForeground = false)
+        updateNotification(forceForeground = false, forceNotify = true)
     }
 
     private fun handlePlaybackIntent(intent: Intent, forceEnsureForeground: Boolean) {
@@ -225,14 +229,13 @@ class MediaService : Service() {
         if (!videoId.isNullOrEmpty() && videoId != currentVideoId) {
             currentVideoId = videoId
             loadArtwork(videoId)
-            // Làm mới thời gian giữ WakeLock mỗi khi chuyển sang video mới đang phát
             if (isPlaying) refreshWakeLock()
         }
 
         syncWakeLockAndNoisyReceiver()
         updateMetadata()
         updatePlaybackState()
-        updateNotification(forceForeground = forceEnsureForeground)
+        updateNotification(forceForeground = forceEnsureForeground, forceNotify = false)
     }
 
     private fun syncWakeLockAndNoisyReceiver() {
@@ -282,7 +285,7 @@ class MediaService : Service() {
                 artBitmap = bitmap
                 artVideoId = videoId
                 updateMetadata()
-                updateNotification(forceForeground = false)
+                updateNotification(forceForeground = false, forceNotify = true)
             }
         }
     }
@@ -305,15 +308,12 @@ class MediaService : Service() {
                 return if (decoded.width > THUMBNAIL_MAX_WIDTH) {
                     val h = (decoded.height * THUMBNAIL_MAX_WIDTH.toFloat() / decoded.width).toInt().coerceAtLeast(1)
                     val scaled = Bitmap.createScaledBitmap(decoded, THUMBNAIL_MAX_WIDTH, h, true)
-                    if (scaled !== decoded) {
-                        decoded.recycle()
-                    }
+                    if (scaled !== decoded) decoded.recycle()
                     scaled
                 } else {
                     decoded
                 }
             } catch (_: Exception) {
-                // thử mức phân giải tiếp theo
             } finally {
                 conn?.disconnect()
             }
@@ -324,15 +324,24 @@ class MediaService : Service() {
     private fun updateMetadata() {
         if (isSessionReleased) return
         val subtitle = currentChannel.ifEmpty { "LiteTube" }
+        val dur = if (durationMs > 0) durationMs else -1L
+        val art = currentArt()
+        if (currentTitle == lastMetaTitle && subtitle == lastMetaChannel && dur == lastMetaDurationMs && art === lastMetaArt) {
+            return
+        }
+        lastMetaTitle = currentTitle
+        lastMetaChannel = subtitle
+        lastMetaDurationMs = dur
+        lastMetaArt = art
+
         val builder = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, subtitle)
             .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, currentTitle)
             .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, if (durationMs > 0) durationMs else -1L)
-        currentArt()?.let { art ->
-            // Chỉ gắn 1 trường ALBUM_ART để tránh nhân 3 kích thước Parcel qua Binder sang SystemUI
-            builder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, dur)
+        art?.let {
+            builder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it)
         }
         mediaSession.setMetadata(builder.build())
     }
@@ -392,7 +401,7 @@ class MediaService : Service() {
             if (isPlaying) "Tạm dừng" else "Phát",
             buildServiceActionPendingIntent(
                 if (isPlaying) ACTION_NOTIF_PAUSE else ACTION_NOTIF_PLAY,
-                REQUEST_CODE_PLAY_PAUSE
+                if (isPlaying) REQUEST_CODE_PAUSE else REQUEST_CODE_PLAY
             )
         ).build()
 
@@ -423,8 +432,22 @@ class MediaService : Service() {
         return builder.build()
     }
 
-    private fun updateNotification(forceForeground: Boolean) {
+    private fun updateNotification(forceForeground: Boolean, forceNotify: Boolean) {
         if (isSessionReleased && !forceForeground) return
+        val subtitle = currentChannel.ifEmpty { "LiteTube" }
+        val art = currentArt()
+        val changed = currentTitle != lastNotifTitle ||
+            subtitle != lastNotifChannel ||
+            isPlaying != lastNotifPlaying ||
+            art !== lastNotifArt
+
+        if (isForeground && !forceForeground && !forceNotify && !changed) return
+
+        lastNotifTitle = currentTitle
+        lastNotifChannel = subtitle
+        lastNotifPlaying = isPlaying
+        lastNotifArt = art
+
         try {
             ensureMediaSession()
             val notification = buildNotification()
@@ -450,9 +473,7 @@ class MediaService : Service() {
 
     private fun acquireWakeLock() {
         try {
-            if (wakeLock?.isHeld != true) {
-                wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
-            }
+            if (wakeLock?.isHeld != true) wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
         } catch (_: Exception) {}
     }
 
@@ -464,9 +485,7 @@ class MediaService : Service() {
 
     private fun releaseWakeLock() {
         try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
+            if (wakeLock?.isHeld == true) wakeLock?.release()
         } catch (_: Exception) {}
     }
 
@@ -491,6 +510,14 @@ class MediaService : Service() {
                 isForeground = false
             }
             releaseMediaSession()
+            lastMetaTitle = null
+            lastMetaChannel = null
+            lastMetaDurationMs = Long.MIN_VALUE
+            lastMetaArt = null
+            lastNotifTitle = null
+            lastNotifChannel = null
+            lastNotifPlaying = null
+            lastNotifArt = null
             artBitmap = null
             artVideoId = null
             currentVideoId = null

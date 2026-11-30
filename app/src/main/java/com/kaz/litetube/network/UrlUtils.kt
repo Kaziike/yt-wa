@@ -3,10 +3,6 @@ package com.kaz.litetube.network
 import java.net.URLDecoder
 import java.util.Locale
 
-/**
- * Tiện ích phân tích và chuẩn hóa URL thuần Kotlin (không phụ thuộc android.net.Uri),
- * tối ưu tốc độ trên luồng IO của shouldInterceptRequest và hỗ trợ kiểm thử JUnit trực tiếp.
- */
 object UrlUtils {
 
     data class ParsedHttpUrl(
@@ -111,9 +107,6 @@ object UrlUtils {
         return null
     }
 
-    /**
-     * Giải mã link chuyển hướng /redirect?q=... của YouTube để mở thẳng bằng trình duyệt ngoài.
-     */
     fun unwrapYouTubeRedirect(rawUrl: String?): String? {
         val parsed = parseHttpUrl(rawUrl) ?: return null
         if (!isYouTubeHost(parsed.host)) return null
@@ -123,26 +116,12 @@ object UrlUtils {
         return if (targetParsed.scheme == "http" || targetParsed.scheme == "https") target else null
     }
 
-    /**
-     * Kiểm tra URL có phải trang xem video thường (/watch hoặc youtu.be/<id>, không phải /shorts/).
-     */
-    fun isYouTubeWatchUrl(rawUrl: String?): Boolean {
-        return normalizeWatchUrl(rawUrl) != null
-    }
+    fun isYouTubeWatchUrl(rawUrl: String?): Boolean = normalizeWatchUrl(rawUrl) != null
 
-    /**
-     * Chuẩn hóa và xác thực nghiêm ngặt URL xem video trước khi nạp vào playerWebView.
-     * Chặn hoàn toàn các scheme độc hại (javascript:, file:, data:) hoặc domain lạ.
-     */
     fun normalizeWatchUrl(rawUrl: String?): String? {
         if (rawUrl.isNullOrBlank()) return null
         val trimmed = rawUrl.trim()
-
-        val candidate = if (trimmed.startsWith("/")) {
-            "https://m.youtube.com$trimmed"
-        } else {
-            trimmed
-        }
+        val candidate = if (trimmed.startsWith("/")) "https://m.youtube.com$trimmed" else trimmed
 
         val parsed = parseHttpUrl(candidate) ?: return null
         if (!isYouTubeHost(parsed.host)) return null

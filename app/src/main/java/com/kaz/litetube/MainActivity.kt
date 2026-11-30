@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -33,17 +32,11 @@ import com.kaz.litetube.ui.PipController
 import com.kaz.litetube.ui.PlayerSheetController
 import com.kaz.litetube.ui.SettingsBottomSheet
 
-/**
- * MainActivity tinh gọn (~240 dòng):
- * Chỉ đảm nhiệm điều phối vòng đời Activity, kết nối các Controller chuyên biệt,
- * xử lý Deep Link singleTask (onNewIntent) và dọn dẹp tài nguyên chống rò rỉ bộ nhớ.
- */
 class MainActivity : AppCompatActivity(), WebBridge.Listener {
 
     companion object {
         private const val HOME_URL = "https://m.youtube.com"
         private const val BRIDGE_NAME = "AndroidBridge"
-        private const val WEB_LOG_TAG = "WebConsole"
         private const val REQ_POST_NOTIFICATIONS = 101
     }
 
@@ -136,12 +129,8 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
             Color.parseColor("#FF0000"),
             Color.parseColor("#FF5722")
         )
-        binding.swipeRefreshLayout.setOnRefreshListener {
-            binding.webView.reload()
-        }
-        binding.swipeRefreshLayout.setOnChildScrollUpCallback { _, _ ->
-            binding.webView.scrollY > 0
-        }
+        binding.swipeRefreshLayout.setOnRefreshListener { binding.webView.reload() }
+        binding.swipeRefreshLayout.setOnChildScrollUpCallback { _, _ -> binding.webView.scrollY > 0 }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -158,7 +147,6 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
             offscreenPreRaster = false
             userAgentString = userAgentString.replace("; wv", "")
         }
-        // Bật Cookie & Third-Party Cookies để khung iframe đăng nhập Google / xác minh reCAPTCHA hiển thị đầy đủ
         try {
             val cookieManager = CookieManager.getInstance()
             cookieManager.setAcceptCookie(true)
@@ -219,12 +207,7 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
         binding.playerWebView.webViewClient = playerClient
 
         binding.playerWebView.webChromeClient = object : WebChromeClient() {
-            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                consoleMessage?.let {
-                    Log.d(WEB_LOG_TAG, "${it.message()} [${it.sourceId()}:${it.lineNumber()}]")
-                }
-                return true
-            }
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean = true
 
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                 fullscreenController.enter(view, callback)
@@ -236,11 +219,6 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
         }
     }
 
-    /**
-     * Điều phối thông minh URL từ Intent / Deep Link:
-     * - Luôn giữ trang chủ YouTube ở Browse WebView tầng dưới.
-     * - Nếu link đầu vào là video (/watch hoặc youtu.be), mở thẳng trên lớp Player nổi để giữ trọn tính năng MiniPlayer!
-     */
     private fun handleIncomingIntent(incomingIntent: Intent?, isInitialLaunch: Boolean) {
         val rawUrl = incomingIntent?.dataString
         val watchUrl = UrlUtils.normalizeWatchUrl(rawUrl)
@@ -298,8 +276,8 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
     private fun syncAllSettingsToWeb() {
         browseClient.updateSettingsBootstrap(binding.webView)
         playerClient.updateSettingsBootstrap(binding.playerWebView)
-        browseClient.syncRuntimeSettingsAndStyles(binding.webView)
-        playerClient.syncRuntimeSettingsAndStyles(binding.playerWebView)
+        browseClient.syncRuntimeSettingsAndStyles(binding.webView, force = true)
+        playerClient.syncRuntimeSettingsAndStyles(binding.playerWebView, force = true)
         playbackCoordinator.syncWebViewKeepAlive()
         pipController.updateParams()
     }
@@ -318,17 +296,12 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
         }
     }
 
-    // ==============================================================
-    // WebBridge.Listener callbacks (chuyển về UI Thread an toàn)
-    // ==============================================================
     override fun onOpenWatchLayer(rawUrl: String) {
         openWatchVideo(rawUrl)
     }
 
     override fun onMinimizePlayer() {
-        runOnUiThread {
-            playerSheet.collapse()
-        }
+        runOnUiThread { playerSheet.collapse() }
     }
 
     override fun onOpenSettings() {
@@ -341,11 +314,7 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
                     binding.playerWebView.clearCache(true)
                 },
                 onReloadActiveWebView = {
-                    if (playerSheet.isVisible) {
-                        binding.playerWebView.reload()
-                    } else {
-                        binding.webView.reload()
-                    }
+                    if (playerSheet.isVisible) binding.playerWebView.reload() else binding.webView.reload()
                 }
             )
         }
@@ -377,9 +346,6 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
         }
     }
 
-    // ==============================================================
-    // Activity Lifecycle & PiP / Configuration Callbacks
-    // ==============================================================
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (pipController.isInPipMode()) {
@@ -416,9 +382,7 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
 
     override fun onStop() {
         super.onStop()
-        try {
-            CookieManager.getInstance().flush()
-        } catch (_: Exception) {}
+        try { CookieManager.getInstance().flush() } catch (_: Exception) {}
         pipController.onActivityStopped()
     }
 

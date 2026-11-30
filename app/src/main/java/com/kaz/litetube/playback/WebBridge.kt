@@ -2,9 +2,6 @@ package com.kaz.litetube.playback
 
 import android.webkit.JavascriptInterface
 
-/**
- * Cầu nối JavascriptInterface độc lập (KHÔNG dùng inner class của Activity để tránh rò rỉ bộ nhớ).
- */
 class WebBridge(
     private val fromPlayer: Boolean,
     listener: Listener
@@ -36,9 +33,7 @@ class WebBridge(
 
     @JavascriptInterface
     fun openWatchLayer(url: String) {
-        if (url.isNotBlank()) {
-            listener?.onOpenWatchLayer(url)
-        }
+        if (url.isNotBlank()) listener?.onOpenWatchLayer(url)
     }
 
     @JavascriptInterface

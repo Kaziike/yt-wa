@@ -1,9 +1,3 @@
-/**
- * LITETUBE CORE BRIDGE & UNIFIED STATE MACHINE
- * - Lưu trữ tham chiếu HTMLMediaElement.play / pause gốc một lần duy nhất.
- * - Quản lý tập trung trạng thái (thay thế 12 biến global window.__brave* rời rạc).
- * - Cung cấp 1 cổng IPC duy nhất (onMediaState) có chống trùng lặp & tiết lưu theo sự kiện.
- */
 (function() {
     'use strict';
 
@@ -21,7 +15,7 @@
 
     var state = {
         settings: initialSettings,
-        mode: 'FOREGROUND', // 'FOREGROUND' | 'PIP' | 'BACKGROUND_AUDIO'
+        mode: 'FOREGROUND',
         userPaused: false,
         protectPlayUntil: 0,
         allowPauseUntil: 0,
@@ -37,21 +31,30 @@
     }
 
     function getMainVideo() {
-        var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
-        if (videos.length === 0) return null;
-        var playing = videos.filter(function(v) { return !v.paused && !v.ended; });
-        var pool = playing.length ? playing : videos;
-        var best = pool[0];
+        var videos = document.querySelectorAll('video');
+        var len = videos.length;
+        if (len === 0) return null;
+        if (len === 1) return videos[0];
+
+        var best = null;
         var bestScore = -1;
-        for (var i = 0; i < pool.length; i++) {
-            var v = pool[i];
+        var bestPlaying = null;
+        var bestPlayingScore = -1;
+        for (var i = 0; i < len; i++) {
+            var v = videos[i];
             var score = (v.videoWidth * v.videoHeight) || (v.offsetWidth * v.offsetHeight);
+            if (!v.paused && !v.ended) {
+                if (score > bestPlayingScore) {
+                    bestPlaying = v;
+                    bestPlayingScore = score;
+                }
+            }
             if (score > bestScore) {
                 best = v;
                 bestScore = score;
             }
         }
-        return best;
+        return bestPlaying || best;
     }
 
     function nativePlay(video) {
@@ -108,43 +111,47 @@
 
     function extractMetadata() {
         var videoId = extractVideoId();
-        var apiTitle = '';
-        var apiAuthor = '';
+        var title = '';
+        var channel = '';
         try {
             var p = getPlayer();
             if (p && typeof p.getVideoData === 'function') {
                 var vd = p.getVideoData();
                 if (vd && (!videoId || !vd.video_id || vd.video_id === videoId)) {
-                    if (vd.title) apiTitle = String(vd.title).trim();
-                    if (vd.author) apiAuthor = String(vd.author).trim();
+                    if (vd.title) title = String(vd.title).trim();
+                    if (vd.author) channel = String(vd.author).trim();
                 }
             }
         } catch (e) {}
 
-        var titleEl = document.querySelector(
-            'h1.slim-video-metadata-title, .ytm-slim-video-metadata-renderer-title, .media-item-headline, .ytp-title-link'
-        );
-        var channelEl = document.querySelector(
-            '.ytm-channel-thumbnail-with-profile-name, .slim-owner-channel-name, .subhead, .ytd-channel-name'
-        );
-        var rawTitle = titleEl && titleEl.innerText ? titleEl.innerText.trim() : '';
-        var docTitle = document.title ? document.title.replace(/\s*-\s*YouTube$/i, '').trim() : '';
-        var title = apiTitle || rawTitle || docTitle || 'LiteTube';
-        var channel = apiAuthor || (channelEl && channelEl.innerText ? channelEl.innerText.trim() : '');
+        if (!title) {
+            var titleEl = document.querySelector(
+                'h1.slim-video-metadata-title, .ytm-slim-video-metadata-renderer-title, .media-item-headline, .ytp-title-link'
+            );
+            var rawTitle = titleEl && titleEl.textContent ? titleEl.textContent.trim() : '';
+            var docTitle = document.title ? document.title.replace(/\s*-\s*YouTube$/i, '').trim() : '';
+            title = rawTitle || docTitle || 'LiteTube';
+        }
+
+        if (!channel) {
+            var channelEl = document.querySelector(
+                '.ytm-channel-thumbnail-with-profile-name, .slim-owner-channel-name, .subhead, .ytd-channel-name'
+            );
+            channel = channelEl && channelEl.textContent ? channelEl.textContent.trim() : '';
+        }
         return { videoId: videoId, title: title, channel: channel };
     }
 
     function syncMediaState(force) {
         if (!window.AndroidBridge || typeof window.AndroidBridge.onMediaState !== 'function') return;
 
+        var now = Date.now();
+        if (!force && (now - lastSyncAt) < 950) return;
+
         var video = getMainVideo();
         var isPlaying = !!(video && !video.paused && !video.ended);
-        if (!isPlaying && state.playPendingUntil > Date.now()) {
-            return;
-        }
-        if (isPlaying) {
-            state.userPaused = false;
-        }
+        if (!isPlaying && state.playPendingUntil > now) return;
+        if (isPlaying) state.userPaused = false;
 
         var meta = extractMetadata();
         var posMs = video && isFinite(video.currentTime) ? Math.round(video.currentTime * 1000) : 0;
@@ -152,10 +159,10 @@
         var vw = video ? (video.videoWidth || 0) : 0;
         var vh = video ? (video.videoHeight || 0) : 0;
 
-        var now = Date.now();
         var signature = [isPlaying ? 1 : 0, meta.videoId, meta.title, meta.channel, durMs, vw, vh].join('|');
-        if (!force && signature === lastSyncSignature && (now - lastSyncAt) < 950) {
-            return;
+        if (signature === lastSyncSignature) {
+            if (!force && !isPlaying) return;
+            if (force && (now - lastSyncAt) < 80) return;
         }
         lastSyncSignature = signature;
         lastSyncAt = now;
@@ -240,6 +247,103 @@
         try { window.dispatchEvent(new Event('resize')); } catch (e2) {}
     }
 
+    var lastPlayerHeight = 0;
+    var lastWatchPt = '';
+    var playerResizeObserver = null;
+    var observedPlayerContainer = null;
+    var watchLayoutRaf = 0;
+
+    function runWatchLayoutSync() {
+        watchLayoutRaf = 0;
+        if (window.__liteTubeIsBrowse) return;
+        if (document.documentElement.hasAttribute('data-brave-pip-mode')) return;
+
+        try {
+            var pc = document.getElementById('player-container-id') ||
+                document.querySelector('.player-container.sticky-player');
+            if (pc) {
+                if (window.ResizeObserver && pc !== observedPlayerContainer) {
+                    if (playerResizeObserver) playerResizeObserver.disconnect();
+                    observedPlayerContainer = pc;
+                    playerResizeObserver = new ResizeObserver(function() {
+                        syncWatchLayout();
+                    });
+                    playerResizeObserver.observe(pc);
+                }
+
+                var rect = pc.getBoundingClientRect();
+                var h = Math.round(rect.height);
+                if (h > 40) {
+                    var rootStyle = document.documentElement.style;
+                    if (h !== lastPlayerHeight) {
+                        lastPlayerHeight = h;
+                        rootStyle.setProperty('--lt-player-h', h + 'px');
+                    }
+                    var pPos = window.getComputedStyle(pc).position;
+                    var pt = (pPos === 'fixed') ? (h + 'px') : '0px';
+                    if (pt !== lastWatchPt) {
+                        lastWatchPt = pt;
+                        rootStyle.setProperty('--lt-watch-pt', pt);
+                    }
+                }
+            }
+
+            // Pin only fixed/sticky chip-bar hosts without touching position:relative children or transform animations
+            var chips = document.querySelectorAll(
+                '.related-chips-slot-wrapper, ytm-related-chip-cloud-renderer, .YtmChipCloudRendererHost.chip-bar, ytm-feed-filter-chip-bar-renderer'
+            );
+            for (var i = 0; i < chips.length; i++) {
+                var el = chips[i];
+                var pos = window.getComputedStyle(el).position;
+                if (pos === 'fixed' || pos === 'sticky') {
+                    var parentPinned = el.parentElement && el.parentElement.closest &&
+                        el.parentElement.closest('[data-lt-chip-pinned="1"]');
+                    if (parentPinned) {
+                        if (el.hasAttribute('data-lt-chip-pinned')) el.removeAttribute('data-lt-chip-pinned');
+                    } else if (el.getAttribute('data-lt-chip-pinned') !== '1') {
+                        el.setAttribute('data-lt-chip-pinned', '1');
+                    }
+                } else if (el.hasAttribute('data-lt-chip-pinned')) {
+                    el.removeAttribute('data-lt-chip-pinned');
+                }
+            }
+        } catch (e) {}
+    }
+
+    function syncWatchLayout() {
+        if (window.__liteTubeIsBrowse || watchLayoutRaf) return;
+        if (typeof window.requestAnimationFrame === 'function') {
+            watchLayoutRaf = window.requestAnimationFrame(runWatchLayoutSync);
+        } else {
+            runWatchLayoutSync();
+        }
+    }
+
+    if (!window.__liteTubeIsBrowse) {
+        var lastScrollSyncAt = 0;
+        var onReady = function() {
+            syncWatchLayout();
+            setTimeout(syncWatchLayout, 250);
+        };
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', onReady, { once: true });
+        } else {
+            onReady();
+        }
+        window.addEventListener('resize', syncWatchLayout, { passive: true });
+        window.addEventListener('yt-navigate-finish', function() {
+            syncWatchLayout();
+            setTimeout(syncWatchLayout, 250);
+        }, true);
+        window.addEventListener('scroll', function() {
+            var now = Date.now();
+            if (now - lastScrollSyncAt > 400) {
+                lastScrollSyncAt = now;
+                syncWatchLayout();
+            }
+        }, { passive: true });
+    }
+
     window.__liteTube = {
         state: state,
         nativePlayFn: nativePlayFn,
@@ -251,6 +355,7 @@
         extractVideoId: extractVideoId,
         extractMetadata: extractMetadata,
         syncMediaState: syncMediaState,
+        syncWatchLayout: syncWatchLayout,
         applySettings: applySettings,
         setMode: setMode,
         measureVideoRect: measureVideoRect,

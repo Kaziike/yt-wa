@@ -15,13 +15,6 @@ import androidx.webkit.WebViewFeature
 import com.kaz.litetube.settings.AppSettings
 import java.io.ByteArrayInputStream
 
-/**
- * WebViewClient bảo mật & tinh gọn:
- * 1. Giới hạn origin tiêm scriptlet chỉ trong hệ sinh thái YouTube (không tiêm tràn lan setOf("*")).
- * 2. Bóc tách link /redirect và đẩy link bên ngoài ra trình duyệt hệ thống (bảo vệ AndroidBridge).
- * 3. Tránh biên dịch lại hàng chục KB JS trên mỗi sự kiện SPA khi DOCUMENT_START_SCRIPT đã kích hoạt.
- * 4. Hỗ trợ gỡ bỏ ScriptHandler sạch sẽ để tránh rò rỉ bộ nhớ khi hủy WebView.
- */
 class AppWebViewClient(
     context: Context,
     val isBrowseMode: Boolean = false
@@ -45,6 +38,8 @@ class AppWebViewClient(
     private val scriptHandlers = mutableListOf<ScriptHandler>()
     private var settingsBootstrapHandler: ScriptHandler? = null
     private var documentStartInstalled = false
+    private var lastSyncedSettingsJson: String? = null
+    private var lastSyncedAdBlock: Boolean? = null
 
     var onPageFinishedCallback: ((url: String?) -> Unit)? = null
     var onInterceptWatchUrl: ((url: String) -> Boolean)? = null
@@ -54,9 +49,6 @@ class AppWebViewClient(
         WebAssetRepository.init(appContext)
     }
 
-    /**
-     * Đăng ký bộ scriptlet chạy ở DOCUMENT_START trên đúng origin của YouTube.
-     */
     fun installDocumentStartScripts(webView: WebView) {
         clearDocumentStartScripts()
         try {
@@ -67,84 +59,36 @@ class AppWebViewClient(
 
             updateSettingsBootstrap(webView)
 
-            if (WebAssetRepository.coreBridgeJs.isNotEmpty()) {
-                scriptHandlers.add(
-                    WebViewCompat.addDocumentStartJavaScript(
-                        webView,
-                        WebAssetRepository.coreBridgeJs,
-                        YOUTUBE_SCRIPT_ORIGINS
-                    )
-                )
+            val scripts = buildList {
+                if (WebAssetRepository.coreBridgeJs.isNotEmpty()) add(WebAssetRepository.coreBridgeJs)
+                if (WebAssetRepository.pipControllerJs.isNotEmpty()) add(WebAssetRepository.pipControllerJs)
+                if (WebAssetRepository.youtubeDefuserJs.isNotEmpty()) add(WebAssetRepository.youtubeDefuserJs)
+                if (WebAssetRepository.browseInterceptorJs.isNotEmpty()) add(WebAssetRepository.browseInterceptorJs)
+                if (WebAssetRepository.injectBaseUxCssJs.isNotEmpty()) add(WebAssetRepository.injectBaseUxCssJs)
+                if (WebAssetRepository.injectCosmeticCssJs.isNotEmpty()) add(WebAssetRepository.injectCosmeticCssJs)
+                if (!isBrowseMode && WebAssetRepository.injectPlayerUiCssJs.isNotEmpty()) {
+                    add(WebAssetRepository.injectPlayerUiCssJs)
+                }
             }
-            if (WebAssetRepository.pipControllerJs.isNotEmpty()) {
+            for (script in scripts) {
                 scriptHandlers.add(
-                    WebViewCompat.addDocumentStartJavaScript(
-                        webView,
-                        WebAssetRepository.pipControllerJs,
-                        YOUTUBE_SCRIPT_ORIGINS
-                    )
-                )
-            }
-            if (WebAssetRepository.youtubeDefuserJs.isNotEmpty()) {
-                scriptHandlers.add(
-                    WebViewCompat.addDocumentStartJavaScript(
-                        webView,
-                        WebAssetRepository.youtubeDefuserJs,
-                        YOUTUBE_SCRIPT_ORIGINS
-                    )
-                )
-            }
-            if (WebAssetRepository.browseInterceptorJs.isNotEmpty()) {
-                scriptHandlers.add(
-                    WebViewCompat.addDocumentStartJavaScript(
-                        webView,
-                        WebAssetRepository.browseInterceptorJs,
-                        YOUTUBE_SCRIPT_ORIGINS
-                    )
-                )
-            }
-            if (WebAssetRepository.injectBaseUxCssJs.isNotEmpty()) {
-                scriptHandlers.add(
-                    WebViewCompat.addDocumentStartJavaScript(
-                        webView,
-                        WebAssetRepository.injectBaseUxCssJs,
-                        YOUTUBE_SCRIPT_ORIGINS
-                    )
-                )
-            }
-            if (WebAssetRepository.injectCosmeticCssJs.isNotEmpty()) {
-                scriptHandlers.add(
-                    WebViewCompat.addDocumentStartJavaScript(
-                        webView,
-                        WebAssetRepository.injectCosmeticCssJs,
-                        YOUTUBE_SCRIPT_ORIGINS
-                    )
-                )
-            }
-            if (!isBrowseMode && WebAssetRepository.injectPlayerUiCssJs.isNotEmpty()) {
-                scriptHandlers.add(
-                    WebViewCompat.addDocumentStartJavaScript(
-                        webView,
-                        WebAssetRepository.injectPlayerUiCssJs,
-                        YOUTUBE_SCRIPT_ORIGINS
-                    )
+                    WebViewCompat.addDocumentStartJavaScript(webView, script, YOUTUBE_SCRIPT_ORIGINS)
                 )
             }
             documentStartInstalled = true
         } catch (e: Exception) {
             documentStartInstalled = false
-            Log.e(TAG, "Không thể đăng ký document-start script: ${e.message}")
+            Log.e(TAG, "Failed to register document-start scripts: ${e.message}")
         }
     }
 
-    /**
-     * Cập nhật cấu hình ban đầu tại DOCUMENT_START mỗi khi người dùng thay đổi Cài đặt.
-     */
     fun updateSettingsBootstrap(webView: WebView) {
         try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
             settingsBootstrapHandler?.remove()
             val settingsJson = AppSettings.toJson(appContext)
+            lastSyncedSettingsJson = settingsJson
+            lastSyncedAdBlock = AdBlockEngine.isEnabled
             val bootstrapJs = "window.__liteTubeIsBrowse = $isBrowseMode; window.__liteTubeInitialSettings = $settingsJson;"
             settingsBootstrapHandler = WebViewCompat.addDocumentStartJavaScript(
                 webView,
@@ -152,14 +96,12 @@ class AppWebViewClient(
                 YOUTUBE_SCRIPT_ORIGINS
             )
         } catch (e: Exception) {
-            Log.w(TAG, "Lỗi cập nhật bootstrap settings: ${e.message}")
+            Log.w(TAG, "Failed to update bootstrap settings: ${e.message}")
         }
     }
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-        if (request == null) return false
-        // Cho phép toàn bộ iframe con (như widget xác minh reCAPTCHA / đăng nhập Google) tải tự nhiên
-        if (!request.isForMainFrame) return false
+        if (request == null || !request.isForMainFrame) return false
         val rawUrl = request.url?.toString() ?: return false
         return handleNavigation(rawUrl)
     }
@@ -173,20 +115,17 @@ class AppWebViewClient(
     private fun handleNavigation(rawUrl: String): Boolean {
         if (rawUrl.isBlank()) return false
 
-        // Chặn các intent:// tự mở ứng dụng YouTube chính thức hoặc scheme lạ
         if (!rawUrl.startsWith("https://", ignoreCase = true) &&
             !rawUrl.startsWith("http://", ignoreCase = true)
         ) {
             return rawUrl != "about:blank"
         }
 
-        // Bóc link /redirect?q=... của YouTube để mở trình duyệt ngoài
         UrlUtils.unwrapYouTubeRedirect(rawUrl)?.let { externalUrl ->
             openExternalBrowser(externalUrl)
             return true
         }
 
-        // Ở chế độ Browse: nếu là URL xem video thường (/watch hoặc youtu.be) -> mở trên lớp Player nổi
         if (isBrowseMode) {
             val normalizedWatch = UrlUtils.normalizeWatchUrl(rawUrl)
             if (normalizedWatch != null && onInterceptWatchUrl?.invoke(normalizedWatch) == true) {
@@ -194,7 +133,6 @@ class AppWebViewClient(
             }
         }
 
-        // Chỉ cho phép mở trong WebView các domain thuộc hệ sinh thái YouTube / Google Login
         val parsed = UrlUtils.parseHttpUrl(rawUrl) ?: return true
         if (!UrlUtils.isAllowedInAppHost(parsed.host)) {
             openExternalBrowser(rawUrl)
@@ -211,7 +149,7 @@ class AppWebViewClient(
             }
             appContext.startActivity(intent)
         } catch (e: Exception) {
-            Log.w(TAG, "Không thể mở trình duyệt ngoài cho $url: ${e.message}")
+            Log.w(TAG, "Failed to open external browser for $url: ${e.message}")
         }
     }
 
@@ -221,7 +159,6 @@ class AppWebViewClient(
     ): WebResourceResponse? {
         val url = request?.url?.toString() ?: return null
 
-        // Không can thiệp bất kỳ tài nguyên xác thực đăng nhập hoặc reCAPTCHA của Google
         if (url.contains("/recaptcha/", ignoreCase = true) ||
             url.contains("recaptcha.net", ignoreCase = true) ||
             url.contains("accounts.google.", ignoreCase = true)
@@ -259,40 +196,66 @@ class AppWebViewClient(
         if (!documentStartInstalled) {
             injectFallbackScripts(view, url)
         } else {
-            syncRuntimeSettingsAndStyles(view, url)
+            syncRuntimeSettingsAndStyles(view, url, force = false)
         }
         onPageFinishedCallback?.invoke(url)
     }
 
     override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
         super.doUpdateVisitedHistory(view, url, isReload)
-        // Khi YouTube chuyển route SPA, chỉ đồng bộ nhẹ trạng thái CSS/Settings (< 200 bytes) thay vì nạp lại 50KB script
-        syncRuntimeSettingsAndStyles(view, url)
+        if (!documentStartInstalled) {
+            syncRuntimeSettingsAndStyles(view, url, force = true)
+        } else {
+            syncRuntimeSettingsAndStyles(view, url, force = false)
+        }
     }
 
-    fun syncRuntimeSettingsAndStyles(webView: WebView?, currentUrl: String? = webView?.url) {
+    fun syncRuntimeSettingsAndStyles(
+        webView: WebView?,
+        currentUrl: String? = webView?.url,
+        force: Boolean = true
+    ) {
         webView ?: return
         val parsed = UrlUtils.parseHttpUrl(currentUrl) ?: return
         if (!UrlUtils.isYouTubeHost(parsed.host)) return
 
         val settingsJson = AppSettings.toJson(appContext)
-        webView.evaluateJavascript(
-            "if(window.__liteTube)window.__liteTube.applySettings($settingsJson);",
-            null
-        )
+        val adBlockNow = AdBlockEngine.isEnabled
+        val settingsChanged = settingsJson != lastSyncedSettingsJson
+        val adBlockChanged = adBlockNow != lastSyncedAdBlock
 
-        if (WebAssetRepository.injectBaseUxCssJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.injectBaseUxCssJs, null)
+        if (!force && documentStartInstalled && !settingsChanged && !adBlockChanged) {
+            return
         }
 
-        if (!isBrowseMode && WebAssetRepository.injectPlayerUiCssJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.injectPlayerUiCssJs, null)
+        lastSyncedSettingsJson = settingsJson
+        lastSyncedAdBlock = adBlockNow
+
+        if (force || settingsChanged || !documentStartInstalled) {
+            webView.evaluateJavascript(
+                "if(window.__liteTube)window.__liteTube.applySettings($settingsJson);",
+                null
+            )
         }
 
-        if (AdBlockEngine.isEnabled && WebAssetRepository.injectCosmeticCssJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.injectCosmeticCssJs, null)
-        } else if (!AdBlockEngine.isEnabled) {
-            webView.evaluateJavascript(WebAssetRepository.REMOVE_COSMETIC_CSS_JS, null)
+        if (!documentStartInstalled) {
+            if (WebAssetRepository.injectBaseUxCssJs.isNotEmpty()) {
+                webView.evaluateJavascript(WebAssetRepository.injectBaseUxCssJs, null)
+            }
+            if (!isBrowseMode && WebAssetRepository.injectPlayerUiCssJs.isNotEmpty()) {
+                webView.evaluateJavascript(WebAssetRepository.injectPlayerUiCssJs, null)
+            }
+            if (adBlockNow && WebAssetRepository.injectCosmeticCssJs.isNotEmpty()) {
+                webView.evaluateJavascript(WebAssetRepository.injectCosmeticCssJs, null)
+            } else if (!adBlockNow) {
+                webView.evaluateJavascript(WebAssetRepository.REMOVE_COSMETIC_CSS_JS, null)
+            }
+        } else if (force || adBlockChanged) {
+            if (adBlockNow && WebAssetRepository.injectCosmeticCssJs.isNotEmpty()) {
+                webView.evaluateJavascript(WebAssetRepository.injectCosmeticCssJs, null)
+            } else if (!adBlockNow) {
+                webView.evaluateJavascript(WebAssetRepository.REMOVE_COSMETIC_CSS_JS, null)
+            }
         }
     }
 
@@ -318,7 +281,7 @@ class AppWebViewClient(
         if (WebAssetRepository.browseInterceptorJs.isNotEmpty()) {
             webView.evaluateJavascript(WebAssetRepository.browseInterceptorJs, null)
         }
-        syncRuntimeSettingsAndStyles(webView, url)
+        syncRuntimeSettingsAndStyles(webView, url, force = true)
     }
 
     private fun clearDocumentStartScripts() {

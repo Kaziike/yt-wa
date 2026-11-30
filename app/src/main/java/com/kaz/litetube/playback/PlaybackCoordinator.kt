@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.Rational
 import com.kaz.litetube.network.UrlUtils
@@ -13,13 +14,6 @@ import com.kaz.litetube.service.MediaService
 import com.kaz.litetube.settings.AppSettings
 import com.kaz.litetube.view.KeepAliveWebView
 
-/**
- * Trình điều phối trung tâm giữa Browse WebView, Player WebView và MediaService:
- * - Lưu giữ nguồn trạng thái duy nhất (PlaybackState).
- * - Đảm bảo dừng âm thanh Shorts ở tầng Browse ngay khi tầng Player mở lên (chống phát chồng 2 luồng tiếng).
- * - Thực thi lệnh điều khiển WebView siêu nhẹ (~80 bytes IPC), chỉ nạp bổ sung script nếu trang thiếu.
- * - Quản lý thông minh cờ keepAliveInBackground của cả 2 WebView để tiết kiệm tối đa CPU/GPU/Pin.
- */
 class PlaybackCoordinator(
     context: Context,
     private val browseWebView: KeepAliveWebView,
@@ -31,6 +25,7 @@ class PlaybackCoordinator(
 
     companion object {
         private const val TAG = "PlaybackCoordinator"
+        private const val COMMAND_LOCK_MS = 1400L
     }
 
     private val appContext: Context = context.applicationContext
@@ -41,6 +36,8 @@ class PlaybackCoordinator(
 
     private var isMediaServiceActive = false
     private var isAppInBackground = false
+    private var commandLockUntilMs = 0L
+    private var commandTargetPlaying = false
 
     init {
         MediaService.commandListener = this
@@ -52,6 +49,10 @@ class PlaybackCoordinator(
     fun resetForNewVideo(watchUrl: String) {
         silenceBrowseWebView()
         val vid = UrlUtils.extractVideoId(watchUrl)
+        if (vid.isNotEmpty() && vid == state.videoId && isPlayerLayerActive()) {
+            return
+        }
+        commandLockUntilMs = 0L
         val prevRatio = state.aspectRatio
         state = PlaybackState(
             isPlaying = false,
@@ -68,15 +69,13 @@ class PlaybackCoordinator(
 
     fun resetOnPlayerClosed() {
         val wasPlaying = state.isPlaying
+        commandLockUntilMs = 0L
         state = PlaybackState()
         stopMediaService()
         syncWebViewKeepAlive()
         onStateChanged(state, wasPlaying)
     }
 
-    /**
-     * Tạm dừng mọi video (ví dụ YouTube Shorts) đang chạy trên Browse WebView khi mở lớp Player đè lên.
-     */
     fun silenceBrowseWebView() {
         browseWebView.evaluateJavascript(
             "(function(){try{if(window.__bravePip)window.__bravePip.pause();" +
@@ -85,9 +84,6 @@ class PlaybackCoordinator(
         )
     }
 
-    /**
-     * Gọi lệnh trên window.__bravePip.<callExpr> với payload tối thiểu; tự phục hồi nếu thiếu script.
-     */
     fun runPipCommand(callExpr: String, onResult: ((String?) -> Unit)? = null) {
         val target = activeWebView()
         val fastScript = "(function(){try{return window.__bravePip?String(window.__bravePip.$callExpr):'pip:missing';}catch(e){return 'pip:error:'+e;}})();"
@@ -103,7 +99,6 @@ class PlaybackCoordinator(
                     append("):'pip:missing';}catch(e){return 'pip:error:'+e;}})();")
                 }
                 target.evaluateJavascript(recoveryScript) { retryRes ->
-                    Log.d(TAG, "PiP (recovered) $callExpr -> $retryRes")
                     onResult?.invoke(retryRes)
                 }
             } else {
@@ -126,8 +121,19 @@ class PlaybackCoordinator(
         val accept = if (isPlayerLayerActive()) fromPlayer else !fromPlayer
         if (!accept) return
 
+        val now = SystemClock.elapsedRealtime()
+        val locked = now < commandLockUntilMs
+        val effectivePlaying = if (locked && playing != commandTargetPlaying) {
+            commandTargetPlaying
+        } else {
+            if (locked && playing == commandTargetPlaying) {
+                commandLockUntilMs = 0L
+            }
+            playing
+        }
+
         val prev = state
-        val playingChanged = playing != prev.isPlaying
+        val playingChanged = effectivePlaying != prev.isPlaying
 
         val cleanVid = videoId.trim().ifEmpty {
             if (fromPlayer) UrlUtils.extractVideoId(playerWebView.url) else prev.videoId
@@ -146,7 +152,7 @@ class PlaybackCoordinator(
         val ratioChanged = newRatio != prev.aspectRatio
 
         state = PlaybackState(
-            isPlaying = playing,
+            isPlaying = effectivePlaying,
             videoId = cleanVid,
             title = cleanTitle,
             channel = cleanChannel,
@@ -155,10 +161,12 @@ class PlaybackCoordinator(
             aspectRatio = newRatio
         )
 
-        syncWebViewKeepAlive()
+        if (playingChanged) {
+            syncWebViewKeepAlive()
+        }
         onStateChanged(state, playingChanged || ratioChanged)
 
-        if (!isMediaServiceActive && isInPipMode() && (playing || isPlayerLayerActive())) {
+        if (!isMediaServiceActive && isInPipMode() && (effectivePlaying || isPlayerLayerActive())) {
             startMediaService()
         } else if (isMediaServiceActive) {
             updateMediaService()
@@ -203,6 +211,8 @@ class PlaybackCoordinator(
 
     fun onPipSwitchedToAudioOnly() {
         isAppInBackground = true
+        commandTargetPlaying = true
+        commandLockUntilMs = SystemClock.elapsedRealtime() + COMMAND_LOCK_MS
         runPipCommand("enterAudioOnlyFromPip()")
         state = state.copy(isPlaying = true)
         startMediaService()
@@ -211,6 +221,8 @@ class PlaybackCoordinator(
     }
 
     fun onPipDismissedAndStop() {
+        commandTargetPlaying = false
+        commandLockUntilMs = SystemClock.elapsedRealtime() + COMMAND_LOCK_MS
         runPipCommand("pause()")
         runPipCommand("exit()")
         val changed = state.isPlaying
@@ -221,6 +233,8 @@ class PlaybackCoordinator(
     }
 
     fun play() {
+        commandTargetPlaying = true
+        commandLockUntilMs = SystemClock.elapsedRealtime() + COMMAND_LOCK_MS
         val changed = !state.isPlaying
         state = state.copy(isPlaying = true)
         runPipCommand("play()")
@@ -230,6 +244,8 @@ class PlaybackCoordinator(
     }
 
     fun pause() {
+        commandTargetPlaying = false
+        commandLockUntilMs = SystemClock.elapsedRealtime() + COMMAND_LOCK_MS
         val changed = state.isPlaying
         state = state.copy(isPlaying = false)
         runPipCommand("pause()")
@@ -242,11 +258,6 @@ class PlaybackCoordinator(
         if (state.isPlaying) pause() else play()
     }
 
-    /**
-     * Cập nhật chế độ giữ sống nền (KeepAlive) đúng cho từng WebView:
-     * - Browse WebView chỉ giữ sống nền khi KHÔNG mở Player Layer và đang thực sự phát (Shorts) kèm bật Background Play.
-     * - Player WebView chỉ giữ sống nền khi đang mở Player Layer và đang ở PiP hoặc phát nền hợp lệ.
-     */
     fun syncWebViewKeepAlive() {
         val bgEnabled = AppSettings.isBackgroundPlayEnabled(appContext)
         val pip = isInPipMode()
@@ -281,7 +292,7 @@ class PlaybackCoordinator(
             }
             isMediaServiceActive = true
         } catch (e: Exception) {
-            Log.w(TAG, "Không thể khởi động MediaService: ${e.message}")
+            Log.w(TAG, "Failed to start MediaService: ${e.message}")
         }
     }
 

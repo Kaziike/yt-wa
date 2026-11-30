@@ -6,13 +6,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 
-/**
- * Custom WebView quản lý hiển thị thông minh theo ngữ cảnh:
- * - Khi keepAliveInBackground = true (đang phát âm thanh nền hợp lệ hoặc đang ở cửa sổ PiP):
- *   báo cáo View.VISIBLE để nhân Chromium không đình chỉ luồng giải mã âm thanh.
- * - Khi keepAliveInBackground = false (Browse WebView hoặc khi không phát nền):
- *   truyền đúng trạng thái ẩn/hiện thực tế để Chromium giải phóng bộ nhớ đệm GPU & ngủ tiết kiệm pin.
- */
 class KeepAliveWebView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -36,18 +29,13 @@ class KeepAliveWebView @JvmOverloads constructor(
     }
 
     override fun dispatchWindowVisibilityChanged(visibility: Int) {
-        val effective = if (keepAliveInBackground) View.VISIBLE else visibility
-        super.dispatchWindowVisibilityChanged(effective)
+        super.dispatchWindowVisibilityChanged(if (keepAliveInBackground) View.VISIBLE else visibility)
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
-        val effective = if (keepAliveInBackground) View.VISIBLE else visibility
-        super.onWindowVisibilityChanged(effective)
+        super.onWindowVisibilityChanged(if (keepAliveInBackground) View.VISIBLE else visibility)
     }
 
-    /**
-     * Giải phóng sạch sẽ WebView, gỡ khỏi cây View và hủy cầu nối JNI để chống rò rỉ Activity.
-     */
     fun safeDestroy(bridgeName: String) {
         try {
             keepAliveInBackground = false

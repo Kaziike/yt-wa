@@ -9,13 +9,6 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import kotlin.math.abs
 
-/**
- * FrameLayout chuyên dụng cho Tầng Phát Video (playerPanel):
- * - Cho phép người dùng vuốt dọc từ trên xuống ở BẤT KỲ ĐÂU trên toàn bộ khu vực video (và thanh topbar)
- *   để kéo mượt trình phát về MiniPlayer.
- * - Hoàn toàn KHÔNG chặn thao tác chạm đơn (Play/Pause, Phụ đề, Cài đặt, Toàn màn hình, bấm Logo),
- *   KHÔNG chặn thao tác tua ngang thanh thời gian (seekbar), và KHÔNG ảnh hưởng cuộn danh sách video/bình luận bên dưới.
- */
 class DraggablePlayerLayout @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -39,17 +32,12 @@ class DraggablePlayerLayout @JvmOverloads constructor(
     private var velocityTracker: VelocityTracker? = null
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
-        // Khi ngón tay bắt đầu trong vùng video và chưa khóa theo hướng ngang/vuốt lên,
-        // giữ quyền đánh giá hướng kéo cho DraggablePlayerLayout để WebView không chặn cử chỉ kéo xuống.
-        if (touchStartedInVideoZone && !gestureLockedOtherAxis) {
-            return
-        }
+        if (touchStartedInVideoZone && !gestureLockedOtherAxis) return
         super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        val enabled = canDragDown?.invoke() == true
-        if (!enabled) {
+        if (canDragDown?.invoke() != true) {
             resetTouchState()
             return false
         }
@@ -62,8 +50,7 @@ class DraggablePlayerLayout @JvmOverloads constructor(
                 isDraggingDown = false
                 gestureLockedOtherAxis = false
 
-                val zoneBottom = videoZoneBottomProvider?.invoke()
-                    ?: (52f * density + width * 9f / 16f)
+                val zoneBottom = videoZoneBottomProvider?.invoke() ?: (width * 9f / 16f)
                 touchStartedInVideoZone = ev.y >= 0f && ev.y <= zoneBottom
 
                 recycleVelocityTracker()
@@ -80,14 +67,12 @@ class DraggablePlayerLayout @JvmOverloads constructor(
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
 
-                // Nếu người dùng kéo ngang (tua seekbar) hoặc vuốt ngược lên -> nhường 100% cho WebView
                 if ((abs(dx) > touchSlop && abs(dx) >= abs(dy)) || dy < -touchSlop) {
                     gestureLockedOtherAxis = true
                     recycleVelocityTracker()
                     return false
                 }
 
-                // Nếu kéo rõ ràng theo phương thẳng đứng xuống dưới trong vùng video -> bắt đầu kéo thu nhỏ
                 if (dy > touchSlop && dy > abs(dx) * 1.25f) {
                     isDraggingDown = true
                     dragStartRawY = ev.rawY
@@ -106,9 +91,7 @@ class DraggablePlayerLayout @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (!isDraggingDown) {
-            return super.onTouchEvent(ev)
-        }
+        if (!isDraggingDown) return super.onTouchEvent(ev)
 
         velocityTracker?.addMovement(ev)
 

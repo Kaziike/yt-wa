@@ -1,10 +1,4 @@
-/* ==============================================================
-   COSMETIC FILTERING DÀNH CHO M.YOUTUBE.COM (BRAVE / UBLOCK MODEL)
-   Lưu ý: KHÔNG ẩn .ad-showing / .ad-interrupting vì đó là class trên
-   chính #movie_player chứa thẻ <video> thật!
-   ============================================================== */
-
-/* 1. Ẩn tất cả banner quảng cáo, thẻ tài trợ trên trang chủ và danh sách gợi ý */
+/* Never hide .ad-showing/.ad-interrupting since they sit on #movie_player itself */
 .ytm-promoted-sparkles-web-renderer,
 .ytm-companion-ad-renderer,
 ytm-promoted-sparkles-text-search-web-renderer,
@@ -26,7 +20,6 @@ div[class*="ad-display"],
     min-height: 0 !important;
 }
 
-/* 2. Ẩn thông báo làm phiền "Mở bằng ứng dụng YouTube / Tải ứng dụng" */
 .mealbar-promo-renderer,
 ytm-mealbar-promo-renderer,
 .open-in-app-banner,
@@ -45,12 +38,10 @@ ytm-upsell-dialog-renderer {
     display: none !important;
 }
 
-/* 3. Tối ưu thanh tìm kiếm và header cho thoáng màn hình */
 ytm-header-bar {
     border-bottom: 1px solid #272727 !important;
 }
 
-/* 4. Tắt hiệu ứng làm mờ GPU nặng trên các thanh cố định (không dùng '*' toàn cục) */
 ytm-mobile-topbar-renderer,
 ytm-pivot-bar-renderer,
 .mobile-topbar-header,
