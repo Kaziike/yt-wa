@@ -88,7 +88,7 @@ object WebAssetRepository {
                     decodedCss = (window.TextDecoder ? new TextDecoder('utf-8').decode(bytes) : bin);
                     return decodedCss;
                 }
-                function mountStyle() {
+                function mountStyle(moveToEnd) {
                     try {
                         $guard
                         var target = document.head || document.documentElement;
@@ -100,24 +100,38 @@ object WebAssetRepository {
                             style.type = 'text/css';
                             style.textContent = getCssText();
                         }
-                        if (style.parentNode !== target || style !== target.lastElementChild) {
+                        if (style.parentNode !== target || (moveToEnd && style !== target.lastElementChild)) {
                             target.appendChild(style);
                         }
-                        return !!document.head;
+                        return true;
                     } catch (e) {
                         return false;
                     }
                 }
-                if (!mountStyle() && window.MutationObserver) {
-                    var obs = new MutationObserver(function() {
-                        if (mountStyle()) {
+                var mounted = mountStyle(!!document.head);
+                var obs = null;
+                if (!document.head && window.MutationObserver) {
+                    obs = new MutationObserver(function() {
+                        if (document.head) {
                             obs.disconnect();
+                            obs = null;
+                            mountStyle(true);
+                        } else if (!mounted && document.documentElement) {
+                            mounted = mountStyle(false);
+                            obs.disconnect();
+                            obs.observe(document.documentElement, { childList: true });
                         }
                     });
-                    obs.observe(document, { childList: true, subtree: true });
+                    obs.observe(document.documentElement || document, { childList: true });
                 }
                 if (document.readyState === 'loading') {
-                    document.addEventListener('DOMContentLoaded', mountStyle, { once: true });
+                    document.addEventListener('DOMContentLoaded', function() {
+                        if (obs) {
+                            obs.disconnect();
+                            obs = null;
+                        }
+                        mountStyle(true);
+                    }, { once: true });
                 }
             })();
         """.trimIndent()

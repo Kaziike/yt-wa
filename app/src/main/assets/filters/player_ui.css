@@ -3,16 +3,16 @@ html:not([data-brave-pip-mode]) {
     --ytm-header-bar-height: 0px !important;
 }
 
-html:not([data-brave-pip-mode]) body > header,
-html:not([data-brave-pip-mode]) #app > header,
-html:not([data-brave-pip-mode]) ytm-app > header,
-html:not([data-brave-pip-mode]) [role="banner"],
+html:not([data-brave-pip-mode]) ytm-header,
+html:not([data-brave-pip-mode]) #header,
+html:not([data-brave-pip-mode]) header.ghost-header,
 html:not([data-brave-pip-mode]) ytm-mobile-topbar-renderer,
-html:not([data-brave-pip-mode]) .ytm-mobile-topbar-renderer,
 html:not([data-brave-pip-mode]) ytm-header-bar,
 html:not([data-brave-pip-mode]) #header-bar,
-html:not([data-brave-pip-mode]) [id*="header-bar" i],
-html:not([data-brave-pip-mode]) [class*="mobile-topbar" i],
+html:not([data-brave-pip-mode]) header.mobile-topbar-header,
+html:not([data-brave-pip-mode]) .mobile-topbar-header,
+html:not([data-brave-pip-mode]) .mobile-topbar-header-background,
+html:not([data-brave-pip-mode]) .mobile-topbar-header-content,
 html:not([data-brave-pip-mode]) .ytp-chrome-top,
 html:not([data-brave-pip-mode]) .ytp-title,
 html:not([data-brave-pip-mode]) .ytp-chrome-top-buttons {
@@ -26,15 +26,13 @@ html:not([data-brave-pip-mode]) .ytp-chrome-top-buttons {
     margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;
-    background: transparent !important;
     overflow: hidden !important;
     pointer-events: none !important;
 }
 
-html:not([data-brave-pip-mode]),
-html:not([data-brave-pip-mode]) body,
 html:not([data-brave-pip-mode]) #app,
 html:not([data-brave-pip-mode]) ytm-app,
+html:not([data-brave-pip-mode]) ytm-app.sticky-player,
 html:not([data-brave-pip-mode]) .page-container {
     padding-top: 0 !important;
     margin-top: 0 !important;
@@ -42,22 +40,37 @@ html:not([data-brave-pip-mode]) .page-container {
 
 html:not([data-brave-pip-mode]) #player-container-id,
 html:not([data-brave-pip-mode]) .player-container,
-html:not([data-brave-pip-mode]) .player-container.sticky-player,
-html:not([data-brave-pip-mode]) #player-wrap {
+html:not([data-brave-pip-mode]) .player-container.sticky-player {
     top: 0 !important;
-    margin-top: 0 !important;
-    padding-top: 0 !important;
-    transform: none !important;
-    -webkit-transform: none !important;
 }
 
-html:not([data-brave-pip-mode]) [data-lt-chip-pinned="1"] {
-    top: var(--lt-player-h, 56.25vw) !important;
-    margin-top: 0 !important;
-    transform: translateY(0px) !important;
-    -webkit-transform: translateY(0px) !important;
+html:not([data-brave-pip-mode]).watch-scroll {
+    scroll-padding-top: 0px !important;
 }
 
-html:not([data-brave-pip-mode]) .YtmChipCloudRendererHost.chip-bar {
-    margin-top: 0 !important;
+html:not([data-brave-pip-mode]).watch-scroll.sticky-player {
+    scroll-padding-top: var(--lt-player-h, 56.25vw) !important;
+}
+
+/* YouTube animates ytm-related-chip-cloud-renderer.chips-visible by translateY(-48px) */
+html:not([data-brave-pip-mode]) ytm-related-chip-cloud-renderer {
+    top: calc(var(--lt-player-h, 56.25vw) + 48px) !important;
+}
+
+@media (max-width: 930px) and (orientation: landscape) {
+    html:not([data-brave-pip-mode]) ytm-related-chip-cloud-renderer.chips-visible {
+        top: 48px !important;
+    }
+}
+
+@media (orientation: portrait) {
+    html:not([data-brave-pip-mode]) ytm-engagement-panel:not(.force-fullscreen):not(.is-shorts-style) {
+        top: var(--lt-player-h, 56.25vw) !important;
+    }
+}
+
+@media (min-width: 931px) and (orientation: landscape) {
+    html:not([data-brave-pip-mode]) ytm-engagement-panel:not(.force-fullscreen):not(.is-shorts-style) {
+        top: 0 !important;
+    }
 }

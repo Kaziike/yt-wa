@@ -31,6 +31,7 @@
     function sanitizePlayerObj(obj) {
         if (!obj || typeof obj !== 'object' || !isAdblockEnabled()) return obj;
         if (Array.isArray(obj)) {
+            if (obj.length > 16) return obj;
             for (var i = 0; i < obj.length; i++) {
                 var item = obj[i];
                 if (item && typeof item === 'object') {
@@ -70,11 +71,11 @@
         try { sanitizePlayerObj(window.ytInitialPlayerResponse); } catch (e2) {}
     }
 
-    // Sanitize /youtubei/v1/player and /youtubei/v1/watch in-place to avoid fetch clone + JSON.stringify
     if (window.Response && Response.prototype && Response.prototype.json) {
         var originalResponseJson = Response.prototype.json;
         Response.prototype.json = function() {
-            var url = this.url || '';
+            var url = '';
+            try { url = this && this.url ? this.url : ''; } catch (e) {}
             var promise = originalResponseJson.apply(this, arguments);
             if (!isAdblockEnabled() ||
                 (url.indexOf('/youtubei/v1/player') === -1 && url.indexOf('/youtubei/v1/watch') === -1)
