@@ -100,10 +100,10 @@ object WebAssetRepository {
                             style.type = 'text/css';
                             style.textContent = getCssText();
                         }
-                        if (style.parentNode !== target) {
+                        if (style.parentNode !== target || style !== target.lastElementChild) {
                             target.appendChild(style);
                         }
-                        return true;
+                        return !!document.head;
                     } catch (e) {
                         return false;
                     }
@@ -114,7 +114,10 @@ object WebAssetRepository {
                             obs.disconnect();
                         }
                     });
-                    obs.observe(document, { childList: true });
+                    obs.observe(document, { childList: true, subtree: true });
+                }
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', mountStyle, { once: true });
                 }
             })();
         """.trimIndent()

@@ -295,20 +295,41 @@
                 }
             }
 
-            // Pin only fixed/sticky chip-bar hosts without touching position:relative children or transform animations
+            // Pin only visible fixed/sticky chip-bar hosts and neutralize YouTube's -48px scroll transform
             var chips = document.querySelectorAll(
                 '.related-chips-slot-wrapper, ytm-related-chip-cloud-renderer, .YtmChipCloudRendererHost.chip-bar, ytm-feed-filter-chip-bar-renderer'
             );
             for (var i = 0; i < chips.length; i++) {
                 var el = chips[i];
-                var pos = window.getComputedStyle(el).position;
-                if (pos === 'fixed' || pos === 'sticky') {
+                var isClosedSlot = el.classList.contains('related-chips-slot-wrapper') &&
+                    !el.classList.contains('slot-open');
+                if (isClosedSlot) {
+                    if (el.hasAttribute('data-lt-chip-pinned')) el.removeAttribute('data-lt-chip-pinned');
+                    continue;
+                }
+                var st = window.getComputedStyle(el);
+                if (st.position === 'fixed' || st.position === 'sticky') {
                     var parentPinned = el.parentElement && el.parentElement.closest &&
                         el.parentElement.closest('[data-lt-chip-pinned="1"]');
                     if (parentPinned) {
                         if (el.hasAttribute('data-lt-chip-pinned')) el.removeAttribute('data-lt-chip-pinned');
-                    } else if (el.getAttribute('data-lt-chip-pinned') !== '1') {
-                        el.setAttribute('data-lt-chip-pinned', '1');
+                    } else {
+                        if (el.getAttribute('data-lt-chip-pinned') !== '1') {
+                            el.setAttribute('data-lt-chip-pinned', '1');
+                        }
+                        if (h > 40) {
+                            var chipTop = Math.round(el.getBoundingClientRect().top);
+                            if (chipTop >= h - 64 && chipTop < h - 4) {
+                                var p = el.parentElement;
+                                for (var depth = 0; p && depth < 3; depth++, p = p.parentElement) {
+                                    var pTrans = window.getComputedStyle(p).transform;
+                                    if (pTrans && pTrans !== 'none') {
+                                        p.style.setProperty('transform', 'none', 'important');
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else if (el.hasAttribute('data-lt-chip-pinned')) {
                     el.removeAttribute('data-lt-chip-pinned');
