@@ -6,11 +6,17 @@
     var core = window.__liteTube;
     if (!core) return;
 
-    var BTN_ID = '__lt_download_btn';
+    var MENU_ITEM_ID = '__lt_menu_download_item';
     var SHORTS_BTN_ID = '__lt_shorts_download_btn';
-    var domObserver = null;
-    var observerTimer = null;
-    var injectRaf = 0;
+
+    var actionBarMenuUntil = 0;
+    var menuObserver = null;
+    var menuObserverTimer = null;
+    var menuInjectRaf = 0;
+
+    var shortsObserver = null;
+    var shortsObserverTimer = null;
+    var shortsInjectRaf = 0;
 
     function isShortsRoute() {
         return window.location.pathname.indexOf('/shorts/') !== -1;
@@ -34,16 +40,35 @@
         } catch (e) {}
     }
 
-    function isLightTheme() {
+    function isLightTheme(refEl) {
         try {
-            var bg = window.getComputedStyle(document.body || document.documentElement).backgroundColor || '';
-            var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-            if (m) {
+            var target = refEl || document.body || document.documentElement;
+            var bg = window.getComputedStyle(target).backgroundColor || '';
+            var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
+            if (m && (m[4] === undefined || Number(m[4]) > 0.1)) {
                 var lum = (Number(m[1]) * 299 + Number(m[2]) * 587 + Number(m[3]) * 114) / 1000;
                 return lum > 160;
             }
+            if (refEl && refEl !== document.body) {
+                return isLightTheme(document.body);
+            }
         } catch (e) {}
         return false;
+    }
+
+    function isVisibleElement(el) {
+        if (!el || !el.isConnected) return false;
+        if (el.closest && el.closest('[hidden], [aria-hidden="true"]')) return false;
+        try {
+            var cs = window.getComputedStyle(el);
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) {
+                return false;
+            }
+            var r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        } catch (e) {
+            return el.offsetWidth > 0 && el.offsetHeight > 0;
+        }
     }
 
     function createDownloadSvg(sizePx, fillColor) {
@@ -59,35 +84,103 @@
         return svg;
     }
 
-    function isVisibleElement(el) {
-        if (!el || !el.isConnected) return false;
-        if (el.closest && el.closest('[hidden]')) return false;
+    function dismissYouTubeSheet() {
         try {
-            var cs = window.getComputedStyle(el);
-            if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
-            var r = el.getBoundingClientRect();
-            return r.width > 0 && r.height > 0;
-        } catch (e) {
-            return el.offsetWidth > 0 && el.offsetHeight > 0;
+            var openDialog = document.querySelector('dialog[open]');
+            if (openDialog && typeof openDialog.close === 'function') {
+                openDialog.close();
+            }
+        } catch (e) {}
+
+        try {
+            var backdrop = document.querySelector(
+                '.bottom-sheet-overlay, c3-overlay, .modal-overlay, [class*="scrim" i], ' +
+                'ytm-bottom-sheet-renderer button[aria-label*="Đóng" i], ' +
+                'ytm-bottom-sheet-renderer button[aria-label*="Close" i]'
+            );
+            if (backdrop && typeof backdrop.click === 'function') {
+                backdrop.click();
+            }
+        } catch (e2) {}
+
+        try {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
+        } catch (e3) {}
+    }
+
+    function isWatchActionBarOverflowTrigger(el) {
+        if (!el || !el.closest) return false;
+        var btn = el.closest('button, [role="button"]');
+        if (!btn) return false;
+
+        var actionBar = btn.closest(
+            '.ytCompactifyVideoActionBarViewModelActionButtons, ' +
+            '.ytCompactifyVideoActionBarViewModelHost, ' +
+            'yt-compactify-video-action-bar-view-model, ' +
+            'ytm-slim-video-action-bar-renderer, ' +
+            '.slim-video-action-bar-actions'
+        );
+        if (!actionBar) return false;
+
+        // Ignore Like / Dislike / Subscribe buttons
+        if (btn.closest(
+            'like-button-view-model, dislike-button-view-model, ' +
+            'segmented-like-dislike-button-view-model, ytm-segmented-like-dislike-button-renderer, ' +
+            'ytm-subscribe-button-renderer, .ytCompactifyVideoActionBarViewModelChannelBarContainer'
+        )) {
+            return false;
         }
+
+        var label = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.textContent || '')).trim().toLowerCase();
+        if (label.indexOf('thao tác khác') !== -1 ||
+            label.indexOf('tác vụ khác') !== -1 ||
+            label.indexOf('tùy chọn khác') !== -1 ||
+            label.indexOf('tùy chọn') !== -1 ||
+            label.indexOf('xem thêm') !== -1 ||
+            label === 'thêm' ||
+            label.indexOf('more actions') !== -1 ||
+            label.indexOf('more') !== -1 ||
+            label.indexOf('overflow') !== -1 ||
+            label.indexOf('menu') !== -1 ||
+            label === '...') {
+            return true;
+        }
+
+        // Fallback: last visible button in .ytCompactifyVideoActionBarViewModelActionButtons is the '...' button
+        var compactButtons = actionBar.classList && actionBar.classList.contains('ytCompactifyVideoActionBarViewModelActionButtons')
+            ? actionBar
+            : actionBar.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
+        if (compactButtons) {
+            var allBtns = compactButtons.querySelectorAll('button, [role="button"]');
+            var lastVisible = null;
+            for (var i = 0; i < allBtns.length; i++) {
+                if (isVisibleElement(allBtns[i])) lastVisible = allBtns[i];
+            }
+            if (lastVisible && (lastVisible === btn || lastVisible.contains(btn))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     function isNativeDownloadElement(el) {
         if (!el || !el.closest) return false;
-        if (el.closest('#' + BTN_ID) || el.closest('.' + SHORTS_BTN_ID)) return false;
+        if (el.closest('#' + MENU_ITEM_ID) || el.closest('.' + SHORTS_BTN_ID)) return false;
 
         var renderer = el.closest('ytm-download-button-renderer, ytm-menu-service-item-download-renderer');
         if (renderer) return true;
 
-        var btn = el.closest('button, [role="button"]');
+        var btn = el.closest('button, [role="button"], [role="menuitem"], yt-list-item-view-model, ytm-menu-service-item-renderer');
         if (!btn) return false;
-        if (!btn.closest(
+
+        var inActionOrSheet = btn.closest(
             '.ytCompactifyVideoActionBarViewModelActionButtons, ' +
             'ytm-slim-video-action-bar-renderer, .slim-video-action-bar-actions, ' +
-            'ytm-slim-video-metadata-section-renderer, reel-action-bar-view-model'
-        )) {
-            return false;
-        }
+            'ytm-slim-video-metadata-section-renderer, reel-action-bar-view-model, ' +
+            'ytm-bottom-sheet-renderer, bottom-sheet-container, yt-sheet-view-model, ' +
+            'yt-list-view-model, tp-yt-iron-dropdown, dialog, [role="dialog"], [role="menu"]'
+        );
+        if (!inActionOrSheet) return false;
 
         var label = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.textContent || '')).trim().toLowerCase();
         if (!label) return false;
@@ -96,114 +189,186 @@
             label.indexOf('ngoại tuyến') !== -1;
     }
 
-    function findTargetWatchActionBar() {
-        var compactBars = document.querySelectorAll('.ytCompactifyVideoActionBarViewModelActionButtons');
-        for (var i = 0; i < compactBars.length; i++) {
-            if (isVisibleElement(compactBars[i])) {
-                return { bar: compactBars[i], isCompact: true };
-            }
-        }
-        var legacyBars = document.querySelectorAll(
-            'ytm-slim-video-action-bar-renderer .slim-video-action-bar-actions, ytm-slim-video-action-bar-renderer'
+    function findOpenBottomSheetListContainer() {
+        var sheetRoots = document.querySelectorAll(
+            'bottom-sheet-container, .bottom-sheet-container, .bottom-sheet-layout, ' +
+            'ytm-bottom-sheet-renderer, yt-sheet-view-model, ' +
+            'tp-yt-iron-dropdown[opened], dialog[open], [role="dialog"], [role="menu"]'
         );
-        for (var j = 0; j < legacyBars.length; j++) {
-            if (isVisibleElement(legacyBars[j])) {
-                return { bar: legacyBars[j], isCompact: false };
+
+        // Iterate from newest (last in DOM) to oldest so active modal overlay wins
+        for (var i = sheetRoots.length - 1; i >= 0; i--) {
+            var root = sheetRoots[i];
+            if (!isVisibleElement(root)) continue;
+
+            // Skip engagement panels (comments / description / chapters)
+            if (root.closest && root.closest('ytm-engagement-panel')) continue;
+
+            // Prefer the exact parent of rendered menu items so styling & ordering align natively
+            var itemSelectors = [
+                'yt-list-item-view-model',
+                'ytm-menu-service-item-renderer',
+                'ytm-menu-navigation-item-renderer',
+                'ytm-menu-item',
+                '.bottom-sheet-media-menu-item',
+                '[role="menuitem"]',
+                'button.menu-item-button',
+                'yt-list-view-model > *'
+            ];
+            for (var s = 0; s < itemSelectors.length; s++) {
+                var items = root.querySelectorAll(itemSelectors[s]);
+                for (var k = 0; k < items.length; k++) {
+                    var item = items[k];
+                    if (item.id === MENU_ITEM_ID) continue;
+                    if (isVisibleElement(item) && item.parentNode && isVisibleElement(item.parentNode)) {
+                        return { list: item.parentNode, sheetRoot: root };
+                    }
+                }
+            }
+
+            var listEl = root.querySelector(
+                'yt-list-view-model, .menu-content, .bottom-sheet-layout-content-wrapper'
+            );
+            if (listEl && isVisibleElement(listEl)) {
+                return { list: listEl, sheetRoot: root };
             }
         }
         return null;
     }
 
-    function findLikeDirectChild(bar) {
-        if (!bar) return null;
-        var likeNode = bar.querySelector(
-            'segmented-like-dislike-button-view-model, ytm-segmented-like-dislike-button-renderer, like-button-view-model, dislike-button-view-model'
+    function hasVisibleNativeDownloadInSheet(list) {
+        if (!list) return false;
+        var items = list.querySelectorAll(
+            'yt-list-item-view-model, ytm-menu-service-item-renderer, ytm-menu-service-item-download-renderer, ' +
+            '.bottom-sheet-media-menu-item, button, [role="menuitem"], [role="button"]'
         );
-        if (!likeNode) return null;
-        var cur = likeNode;
-        while (cur && cur.parentNode && cur.parentNode !== bar) {
-            cur = cur.parentNode;
+        for (var i = 0; i < items.length; i++) {
+            var it = items[i];
+            if (it.id === MENU_ITEM_ID || !isVisibleElement(it)) continue;
+            var txt = ((it.getAttribute('aria-label') || '') + ' ' + (it.textContent || '')).toLowerCase();
+            if (txt.indexOf('tải xuống') !== -1 || txt.indexOf('download') !== -1 || txt.indexOf('ngoại tuyến') !== -1) {
+                return true;
+            }
         }
-        return (cur && cur.parentNode === bar) ? cur : null;
+        return false;
     }
 
-    function containerHasGap(bar) {
-        try {
-            var cs = window.getComputedStyle(bar);
-            if (!cs) return false;
-            var colGap = parseFloat(cs.columnGap || cs.gap || '0');
-            return isFinite(colGap) && colGap > 0;
-        } catch (e) {
+    function stopMenuObserver() {
+        if (menuObserver) {
+            menuObserver.disconnect();
+            menuObserver = null;
+        }
+        if (menuObserverTimer !== null) {
+            clearTimeout(menuObserverTimer);
+            menuObserverTimer = null;
+        }
+    }
+
+    function injectDownloadMenuItem() {
+        menuInjectRaf = 0;
+        if (Date.now() > actionBarMenuUntil) {
+            stopMenuObserver();
             return false;
         }
-    }
+        if (!core.extractVideoId()) return false;
 
-    function hideDuplicateNativeDownloadInBar(bar) {
-        try {
-            var nativeDl = bar.querySelectorAll('ytm-download-button-renderer');
-            for (var i = 0; i < nativeDl.length; i++) {
-                nativeDl[i].style.display = 'none';
-            }
-        } catch (e) {}
-    }
+        var target = findOpenBottomSheetListContainer();
+        if (!target || !target.list) return false;
 
-    function injectWatchDownloadButton() {
-        var target = findTargetWatchActionBar();
-        if (!target || !target.bar) return false;
-        var bar = target.bar;
-
-        var existing = document.getElementById(BTN_ID);
-        if (existing && existing.parentNode === bar && isVisibleElement(existing)) {
+        var list = target.list;
+        var existing = document.getElementById(MENU_ITEM_ID);
+        if (existing && existing.parentNode === list && isVisibleElement(existing)) {
+            stopMenuObserver();
             return true;
         }
 
-        var light = isLightTheme();
-        var fg = light ? '#0f0f0f' : '#f1f1f1';
-        var bg = light ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.10)';
-        var hasGap = containerHasGap(bar);
-        var marginRule = hasGap ? 'margin:0;' : 'margin:0 0 0 8px;';
+        // If YouTube's sheet already has a native Download item, our click interceptor handles it
+        if (hasVisibleNativeDownloadInSheet(list)) {
+            stopMenuObserver();
+            return true;
+        }
 
-        var btn = existing;
-        if (!btn) {
-            btn = document.createElement('button');
-            btn.id = BTN_ID;
-            btn.type = 'button';
-            btn.setAttribute('aria-label', 'Tải video xuống');
-            btn.setAttribute('title', 'Tải xuống');
-            btn.appendChild(createDownloadSvg(20, fg));
-            btn.addEventListener('click', function(e) {
-                e.preventDefault();
-                e.stopPropagation();
+        var light = isLightTheme(target.sheetRoot);
+        var fg = light ? '#0f0f0f' : '#f1f1f1';
+
+        var row = existing;
+        if (!row) {
+            row = document.createElement('div');
+            row.id = MENU_ITEM_ID;
+            row.setAttribute('role', 'menuitem');
+            row.setAttribute('tabindex', '0');
+            row.setAttribute('aria-label', 'Tải video xuống');
+
+            var iconWrap = document.createElement('span');
+            iconWrap.style.cssText =
+                'display:inline-flex;align-items:center;justify-content:center;' +
+                'width:24px;height:24px;margin-right:16px;flex-shrink:0;';
+            iconWrap.appendChild(createDownloadSvg(24, fg));
+
+            var label = document.createElement('span');
+            label.style.cssText =
+                'font-family:Roboto,Arial,sans-serif;font-size:15px;font-weight:400;' +
+                'line-height:20px;color:' + fg + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+            label.textContent = 'Tải video xuống';
+
+            row.appendChild(iconWrap);
+            row.appendChild(label);
+
+            row.addEventListener('click', function(ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                ev.stopImmediatePropagation();
+                dismissYouTubeSheet();
                 triggerNativeDownload();
             }, false);
         }
 
-        // Icon-only compact circular button matching YouTube Mobile action bar height (36px)
-        btn.style.cssText =
-            'display:inline-flex;align-items:center;justify-content:center;' +
-            'width:36px;height:36px;min-width:36px;padding:0;' + marginRule +
-            'border:none;border-radius:50%;' +
-            'background:' + bg + ';color:' + fg + ';' +
-            'flex-shrink:0;cursor:pointer;' +
-            'box-sizing:border-box;-webkit-tap-highlight-color:transparent;';
+        row.style.cssText =
+            'display:flex;align-items:center;width:100%;min-height:48px;' +
+            'padding:12px 16px;box-sizing:border-box;cursor:pointer;' +
+            'background:transparent;color:' + fg + ';' +
+            '-webkit-tap-highlight-color:rgba(255,255,255,0.12);user-select:none;';
 
-        hideDuplicateNativeDownloadInBar(bar);
-
-        var likeChild = findLikeDirectChild(bar);
-        if (likeChild) {
-            if (likeChild.nextSibling) {
-                bar.insertBefore(btn, likeChild.nextSibling);
-            } else {
-                bar.appendChild(btn);
-            }
+        if (list.firstChild) {
+            list.insertBefore(row, list.firstChild);
         } else {
-            bar.appendChild(btn);
+            list.appendChild(row);
         }
 
-        // If we mounted into a fallback container before compact bar rendered, keep watching briefly
-        return target.isCompact;
+        stopMenuObserver();
+        return true;
     }
 
+    function scheduleMenuInject() {
+        if (menuInjectRaf) return;
+        if (typeof window.requestAnimationFrame === 'function') {
+            menuInjectRaf = window.requestAnimationFrame(injectDownloadMenuItem);
+        } else {
+            injectDownloadMenuItem();
+        }
+    }
+
+    function armOverflowMenuInjection() {
+        if (!isWatchRoute() || !core.extractVideoId()) return;
+        actionBarMenuUntil = Date.now() + 3500;
+        stopMenuObserver();
+
+        setTimeout(injectDownloadMenuItem, 60);
+        setTimeout(injectDownloadMenuItem, 220);
+
+        if (window.MutationObserver) {
+            var root = document.body || document.documentElement;
+            if (root) {
+                menuObserver = new MutationObserver(function() {
+                    scheduleMenuInject();
+                });
+                menuObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'opened', 'hidden'] });
+                menuObserverTimer = setTimeout(stopMenuObserver, 3500);
+            }
+        }
+    }
+
+    // --- Shorts download button (unchanged, for /shorts/ routes) ---
     function findActiveShortsReel() {
         var active = document.querySelector(
             'ytm-reel-video-renderer[is-active], .reel-video-in-sequence[is-active]'
@@ -218,7 +383,21 @@
         return null;
     }
 
+    function stopShortsObserver() {
+        if (shortsObserver) {
+            shortsObserver.disconnect();
+            shortsObserver = null;
+        }
+        if (shortsObserverTimer !== null) {
+            clearTimeout(shortsObserverTimer);
+            shortsObserverTimer = null;
+        }
+    }
+
     function injectShortsDownloadButton() {
+        shortsInjectRaf = 0;
+        if (!isShortsRoute() || !core.extractVideoId()) return false;
+
         var reel = findActiveShortsReel();
         if (!reel) return false;
 
@@ -226,7 +405,10 @@
             'reel-action-bar-view-model, .reel-player-overlay-actions, ytm-reel-player-overlay-renderer .button-container'
         );
         if (!actionBar) return false;
-        if (actionBar.querySelector('.' + SHORTS_BTN_ID)) return true;
+        if (actionBar.querySelector('.' + SHORTS_BTN_ID)) {
+            stopShortsObserver();
+            return true;
+        }
 
         var wrapper = document.createElement('div');
         wrapper.className = SHORTS_BTN_ID;
@@ -253,63 +435,56 @@
         }, false);
 
         actionBar.appendChild(wrapper);
+        stopShortsObserver();
         return true;
     }
 
-    function stopObserver() {
-        if (domObserver) {
-            domObserver.disconnect();
-            domObserver = null;
-        }
-        if (observerTimer !== null) {
-            clearTimeout(observerTimer);
-            observerTimer = null;
-        }
-    }
-
-    function tryInject() {
-        injectRaf = 0;
-        var vid = core.extractVideoId();
-        if (!vid) return false;
-
-        var ok = false;
-        if (isShortsRoute()) {
-            ok = injectShortsDownloadButton();
-        } else if (isWatchRoute()) {
-            ok = injectWatchDownloadButton();
-        }
-        if (ok) stopObserver();
-        return ok;
-    }
-
-    function scheduleInject() {
-        if (injectRaf) return;
+    function scheduleShortsInject() {
+        if (shortsInjectRaf) return;
         if (typeof window.requestAnimationFrame === 'function') {
-            injectRaf = window.requestAnimationFrame(tryInject);
+            shortsInjectRaf = window.requestAnimationFrame(injectShortsDownloadButton);
         } else {
-            tryInject();
+            injectShortsDownloadButton();
         }
     }
 
-    function ensureButtonMounted() {
-        if (tryInject()) return;
-        if (domObserver || !window.MutationObserver) return;
+    function ensureShortsButtonMounted() {
+        if (!isShortsRoute()) {
+            stopShortsObserver();
+            return;
+        }
+        if (injectShortsDownloadButton()) return;
+        if (shortsObserver || !window.MutationObserver) return;
         var root = document.body || document.documentElement;
         if (!root) return;
-        domObserver = new MutationObserver(function() {
-            scheduleInject();
+        shortsObserver = new MutationObserver(function() {
+            scheduleShortsInject();
         });
-        domObserver.observe(root, { childList: true, subtree: true });
-        observerTimer = setTimeout(stopObserver, 10000);
+        shortsObserver.observe(root, { childList: true, subtree: true });
+        shortsObserverTimer = setTimeout(stopShortsObserver, 10000);
     }
 
-    // Intercept clicks on YouTube's built-in "Download / Tải xuống" button to open LiteTube downloader
+    // Track taps on the '...' overflow button in the Watch action bar row
+    document.addEventListener('pointerdown', function(e) {
+        try {
+            if (isWatchActionBarOverflowTrigger(e.target)) {
+                armOverflowMenuInjection();
+            }
+        } catch (err) {}
+    }, true);
+
+    // Intercept clicks on YouTube's built-in "Download / Tải xuống" button (both action bar and '...' menu)
     document.addEventListener('click', function(e) {
         try {
+            if (isWatchActionBarOverflowTrigger(e.target)) {
+                armOverflowMenuInjection();
+                return;
+            }
             if (isNativeDownloadElement(e.target)) {
                 e.preventDefault();
                 e.stopPropagation();
                 e.stopImmediatePropagation();
+                dismissYouTubeSheet();
                 triggerNativeDownload();
             }
         } catch (err) {}
@@ -318,29 +493,30 @@
     ['loadedmetadata', 'playing'].forEach(function(evt) {
         document.addEventListener(evt, function(e) {
             if (e.target && e.target.tagName === 'VIDEO') {
-                ensureButtonMounted();
+                ensureShortsButtonMounted();
             }
         }, true);
     });
 
     window.addEventListener('yt-navigate-finish', function() {
-        stopObserver();
-        setTimeout(ensureButtonMounted, 200);
+        stopShortsObserver();
+        setTimeout(ensureShortsButtonMounted, 200);
     }, true);
 
     window.addEventListener('popstate', function() {
-        stopObserver();
-        setTimeout(ensureButtonMounted, 200);
+        stopShortsObserver();
+        setTimeout(ensureShortsButtonMounted, 200);
     }, true);
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', ensureButtonMounted, { once: true });
+        document.addEventListener('DOMContentLoaded', ensureShortsButtonMounted, { once: true });
     } else {
-        ensureButtonMounted();
+        ensureShortsButtonMounted();
     }
 
     window.__liteTubeDownloadBtn = {
         trigger: triggerNativeDownload,
-        ensureMounted: ensureButtonMounted
+        armOverflowMenu: armOverflowMenuInjection,
+        ensureMounted: ensureShortsButtonMounted
     };
 })();
