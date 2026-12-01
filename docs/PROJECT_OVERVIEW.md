@@ -33,8 +33,8 @@
   - `compileSdk`: `34`
   - `targetSdk`: `34`
   - `minSdk`: `26`
-  - `versionCode`: `1`
-  - `versionName`: `"1.0.0"`
+  - `versionCode`: `2`
+  - `versionName`: `"1.1.0"`
 
 ### B. Danh Sách Thư Viện (Dependencies)
 Dự án được tinh gọn tối đa, chỉ phụ thuộc vào các thư viện tiêu chuẩn chính thức của Google/AndroidX:

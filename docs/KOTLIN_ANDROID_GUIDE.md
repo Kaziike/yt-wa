@@ -108,6 +108,7 @@ Quản lý việc lưu trữ và nạp các tài nguyên tĩnh của YouTube đ�
 - `isAdBlockEnabled` (Mặc định: `true`)
 - `isSponsorBlockEnabled` (Mặc định: `true`)
 - `isReturnDislikeEnabled` (Mặc định: `true`)
+- `getAmbientBlurPx` / `setAmbientBlurPx` (`0..120`, mặc định: `50`)
 - `isBackgroundPlayEnabled` (Mặc định: `true`)
 - `isAutoPipEnabled` (Mặc định: `true`)
 - `isPreloadCacheEnabled` (Mặc định: `true`)

@@ -44,6 +44,7 @@
   * Bật / tắt Chặn quảng cáo & Tua SSAI.
   * Bật / tắt **SponsorBlock** (tự động tua quảng cáo tài trợ, tự quảng bá, intro/outro).
   * Bật / tắt **Hiện lại số Dislike** (Return YouTube Dislike + thanh tỷ lệ Like/Dislike).
+  * Tùy chỉnh **độ mờ (blur) chế độ môi trường xung quanh** (`0–120 px`).
   * Bật / tắt Phát nhạc trong nền.
   * Bật / tắt Tự động mở Video Popup (PiP).
   * Bật / tắt Lưu đệm tài nguyên tĩnh (`WebResourceCacheManager`).

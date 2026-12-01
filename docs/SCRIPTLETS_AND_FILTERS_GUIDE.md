@@ -166,4 +166,4 @@ if (adShowingElement && video) {
 - **Vị trí file:** `app/src/main/assets/scriptlets/download_button.js`
 - **Cơ chế:**
   - Chặn sự kiện click ở Capture Phase trên nút "Download / Tải xuống" mặc định của YouTube để chuyển hướng sang trình tải native thay vì hộp thoại YouTube Premium.
-  - Tự động chèn nút pill **"Tải xuống"** chuẩn Material vào thanh thao tác trang Watch (và nút tròn **"Tải"** trên YouTube Shorts) hoàn toàn không dùng `innerHTML`, gọi `window.AndroidBridge.requestDownload(videoId, title, channel)`.
+  - Tự động chèn nút chỉ icon (hình tròn `36x36px`) vào thẳng hàng nút thao tác `.ytCompactifyVideoActionBarViewModelActionButtons` ngay cạnh cụm Like/Dislike trên trang Watch (dự phòng thanh `ytm-slim-video-action-bar-renderer`) và nút tròn trên YouTube Shorts hoàn toàn không dùng `innerHTML`, gọi `window.AndroidBridge.requestDownload(videoId, title, channel)`.

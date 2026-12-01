@@ -74,3 +74,27 @@ html:not([data-brave-pip-mode]) ytm-related-chip-cloud-renderer {
         top: 0 !important;
     }
 }
+
+/* Tùy chỉnh độ mờ chế độ môi trường xung quanh (Ambient Mode) */
+html:not([data-brave-pip-mode]) ytm-cinematic-container-renderer:has(canvas),
+html:not([data-brave-pip-mode]) ytm-cinematic-container-renderer div:has(canvas),
+html:not([data-brave-pip-mode]) #cinematics:has(canvas),
+html:not([data-brave-pip-mode]) #cinematics-container:has(canvas),
+html:not([data-brave-pip-mode]) .cinematics-container:has(canvas),
+html:not([data-brave-pip-mode]) .player-cinematics-container:has(canvas) {
+    filter: none !important;
+    -webkit-filter: none !important;
+}
+
+html:not([data-brave-pip-mode]) ytm-cinematic-container-renderer canvas,
+html:not([data-brave-pip-mode]) ytm-cinematic-container-renderer:not(:has(canvas)),
+html:not([data-brave-pip-mode]) #cinematics canvas,
+html:not([data-brave-pip-mode]) #cinematics-container canvas,
+html:not([data-brave-pip-mode]) .cinematics-container canvas,
+html:not([data-brave-pip-mode]) .player-cinematics-container canvas,
+html:not([data-brave-pip-mode]) canvas.html5-cinematic-canvas,
+html:not([data-brave-pip-mode]) [class*="cinematic" i] canvas,
+html:not([data-brave-pip-mode]) [class*="ambient" i] canvas {
+    filter: blur(var(--lt-ambient-blur, 50px)) !important;
+    -webkit-filter: blur(var(--lt-ambient-blur, 50px)) !important;
+}

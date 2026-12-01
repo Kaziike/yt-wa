@@ -203,6 +203,7 @@ class AppWebViewClient(
         } else {
             syncRuntimeSettingsAndStyles(view, url, force = false)
         }
+        notifySelectSiteIfNeeded(view, url)
         onPageFinishedCallback?.invoke(url)
     }
 
@@ -212,6 +213,17 @@ class AppWebViewClient(
             syncRuntimeSettingsAndStyles(view, url, force = true)
         } else {
             syncRuntimeSettingsAndStyles(view, url, force = false)
+        }
+        notifySelectSiteIfNeeded(view, url)
+    }
+
+    private fun notifySelectSiteIfNeeded(view: WebView?, url: String?) {
+        if (!isBrowseMode || view == null || url.isNullOrBlank()) return
+        if (url.contains("select_site", ignoreCase = true)) {
+            view.evaluateJavascript(
+                "if(window.__liteTubeEnsureSelectSite)window.__liteTubeEnsureSelectSite();",
+                null
+            )
         }
     }
 

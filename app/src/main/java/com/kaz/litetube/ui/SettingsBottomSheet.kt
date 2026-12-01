@@ -1,6 +1,7 @@
 package com.kaz.litetube.ui
 
 import android.view.View
+import android.widget.SeekBar
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.kaz.litetube.R
@@ -10,6 +11,8 @@ import com.kaz.litetube.network.WebResourceCacheManager
 import com.kaz.litetube.settings.AppSettings
 
 object SettingsBottomSheet {
+
+    private const val AMBIENT_BLUR_STEP_PX = 5
 
     fun show(
         activity: AppCompatActivity,
@@ -30,6 +33,32 @@ object SettingsBottomSheet {
         binding.switchBackgroundPlay.isChecked = AppSettings.isBackgroundPlayEnabled(activity)
         binding.switchAutoPip.isChecked = AppSettings.isAutoPipEnabled(activity)
         binding.switchPreloadCache.isChecked = AppSettings.isPreloadCacheEnabled(activity)
+
+        fun formatAmbientBlurLabel(px: Int): String = when (px) {
+            0 -> activity.getString(R.string.setting_ambient_blur_off)
+            AppSettings.DEFAULT_AMBIENT_BLUR_PX -> activity.getString(R.string.setting_ambient_blur_default, px)
+            else -> activity.getString(R.string.setting_ambient_blur_value, px)
+        }
+
+        val initialBlurPx = AppSettings.getAmbientBlurPx(activity)
+        binding.seekAmbientBlur.max = AppSettings.MAX_AMBIENT_BLUR_PX / AMBIENT_BLUR_STEP_PX
+        binding.seekAmbientBlur.progress = (initialBlurPx / AMBIENT_BLUR_STEP_PX).coerceIn(0, binding.seekAmbientBlur.max)
+        binding.tvAmbientBlurValue.text = formatAmbientBlurLabel(initialBlurPx)
+
+        binding.seekAmbientBlur.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val px = progress * AMBIENT_BLUR_STEP_PX
+                binding.tvAmbientBlurValue.text = formatAmbientBlurLabel(px)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val px = (seekBar?.progress ?: 0) * AMBIENT_BLUR_STEP_PX
+                AppSettings.setAmbientBlurPx(activity, px)
+                onSettingsChanged()
+            }
+        })
 
         fun refreshCacheLabel() {
             AppSettings.computeFormattedCacheSizeAsync(activity) { formattedSize ->

@@ -16,9 +16,14 @@ object AppSettings {
     private const val KEY_ADBLOCK = "adblock_enabled"
     private const val KEY_SPONSORBLOCK = "sponsorblock_enabled"
     private const val KEY_RETURN_DISLIKE = "return_dislike_enabled"
+    private const val KEY_AMBIENT_BLUR = "ambient_blur_px"
     private const val KEY_BACKGROUND_PLAY = "background_play_enabled"
     private const val KEY_AUTO_PIP = "auto_pip_enabled"
     private const val KEY_PRELOAD_CACHE = "preload_cache_enabled"
+
+    const val MIN_AMBIENT_BLUR_PX = 0
+    const val MAX_AMBIENT_BLUR_PX = 120
+    const val DEFAULT_AMBIENT_BLUR_PX = 50
 
     private val diskExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -47,6 +52,15 @@ object AppSettings {
         getPrefs(context).edit().putBoolean(KEY_RETURN_DISLIKE, enabled).apply()
     }
 
+    fun getAmbientBlurPx(context: Context): Int =
+        getPrefs(context).getInt(KEY_AMBIENT_BLUR, DEFAULT_AMBIENT_BLUR_PX)
+            .coerceIn(MIN_AMBIENT_BLUR_PX, MAX_AMBIENT_BLUR_PX)
+
+    fun setAmbientBlurPx(context: Context, blurPx: Int) {
+        val safe = blurPx.coerceIn(MIN_AMBIENT_BLUR_PX, MAX_AMBIENT_BLUR_PX)
+        getPrefs(context).edit().putInt(KEY_AMBIENT_BLUR, safe).apply()
+    }
+
     fun isBackgroundPlayEnabled(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_BACKGROUND_PLAY, true)
 
@@ -73,6 +87,7 @@ object AppSettings {
             put("adblock", isAdBlockEnabled(context))
             put("sponsorBlock", isSponsorBlockEnabled(context))
             put("returnDislike", isReturnDislikeEnabled(context))
+            put("ambientBlur", getAmbientBlurPx(context))
             put("backgroundPlay", isBackgroundPlayEnabled(context))
             put("autoPip", isAutoPipEnabled(context))
             put("preloadCache", isPreloadCacheEnabled(context))

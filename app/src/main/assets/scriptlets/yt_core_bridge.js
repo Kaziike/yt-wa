@@ -10,6 +10,7 @@
         adblock: true,
         sponsorBlock: true,
         returnDislike: true,
+        ambientBlur: 50,
         backgroundPlay: true,
         autoPip: true,
         preloadCache: true
@@ -191,14 +192,32 @@
         }
     }
 
+    function applyAmbientBlur() {
+        try {
+            var raw = Number(state.settings.ambientBlur);
+            var blurPx = isFinite(raw) ? Math.max(0, Math.min(120, Math.round(raw))) : 50;
+            var root = document.documentElement;
+            if (root && root.style) {
+                root.style.setProperty('--lt-ambient-blur', blurPx + 'px');
+                root.style.setProperty('--CinematicBlurRadius', blurPx + 'px');
+            }
+        } catch (e) {}
+    }
+
     function applySettings(settingsObj) {
         if (settingsObj && typeof settingsObj === 'object') {
             state.settings = Object.assign({}, state.settings, settingsObj);
+            applyAmbientBlur();
             for (var i = 0; i < settingsListeners.length; i++) {
                 try { settingsListeners[i](state.settings); } catch (e) {}
             }
         }
         return JSON.stringify(state.settings);
+    }
+
+    applyAmbientBlur();
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', applyAmbientBlur, { once: true });
     }
 
     function setMode(newMode) {

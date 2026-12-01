@@ -42,7 +42,33 @@
 
     if (!window.__liteTubeIsBrowse) return;
 
+    var ITEM_ID = 'ytlite-select-site-item';
     var selectSiteObserver = null;
+    var selectSiteRaf = 0;
+
+    function isSelectSiteUrl() {
+        try {
+            return window.location.href.indexOf('select_site') !== -1 ||
+                window.location.pathname.indexOf('/select_site') === 0;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function isVisibleElement(el) {
+        if (!el || !el.isConnected) return false;
+        if (el.closest && el.closest('[hidden], [aria-hidden="true"]')) return false;
+        try {
+            var cs = window.getComputedStyle(el);
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) {
+                return false;
+            }
+            var r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        } catch (e) {
+            return el.offsetWidth > 0 && el.offsetHeight > 0;
+        }
+    }
 
     function stopSelectSiteObserver() {
         if (selectSiteObserver) {
@@ -51,116 +77,204 @@
         }
     }
 
+    function removeSelectSiteItem() {
+        try {
+            var existing = document.getElementById(ITEM_ID);
+            if (existing && existing.parentNode) {
+                existing.parentNode.removeChild(existing);
+            }
+        } catch (e) {}
+    }
+
+    function findVisibleSelectSiteContainer() {
+        var selectors = [
+            'ytm-settings-options',
+            'ytm-settings ytm-item-section-renderer',
+            'ytm-browse[page-subtype="settings"] ytm-item-section-renderer',
+            'ytm-browse:not([hidden]) ytm-item-section-renderer',
+            'ytm-section-list-renderer ytm-item-section-renderer',
+            'ytm-item-section-renderer',
+            '#contents',
+            '.item-section-renderer-contents',
+            'div[role="navigation"]'
+        ];
+
+        for (var i = 0; i < selectors.length; i++) {
+            var nodes = document.querySelectorAll(selectors[i]);
+            for (var j = 0; j < nodes.length; j++) {
+                if (isVisibleElement(nodes[j])) {
+                    return nodes[j];
+                }
+            }
+        }
+
+        var rowSelectors = 'ytm-compact-link-renderer, ytm-settings-compact-link-renderer, div.menu-item, [role="button"]';
+        var rows = document.querySelectorAll(rowSelectors);
+        for (var k = 0; k < rows.length; k++) {
+            if (rows[k].id !== ITEM_ID && isVisibleElement(rows[k]) && rows[k].parentNode && isVisibleElement(rows[k].parentNode)) {
+                return rows[k].parentNode;
+            }
+        }
+        return null;
+    }
+
+    function createSelectSiteRow() {
+        var row = document.createElement('div');
+        row.id = ITEM_ID;
+        row.setAttribute('role', 'button');
+        row.setAttribute('tabindex', '0');
+        row.style.cssText =
+            'display:flex;align-items:center;padding:14px 16px;cursor:pointer;' +
+            'background:transparent;border-bottom:1px solid rgba(255,255,255,0.08);' +
+            '-webkit-tap-highlight-color:rgba(255,255,255,0.1);user-select:none;box-sizing:border-box;';
+
+        var svgNs = 'http://www.w3.org/2000/svg';
+        var svgIcon = document.createElementNS(svgNs, 'svg');
+        svgIcon.setAttribute('viewBox', '0 0 24 24');
+        svgIcon.setAttribute('width', '24');
+        svgIcon.setAttribute('height', '24');
+        svgIcon.style.cssText = 'fill:#fff;margin-right:16px;flex-shrink:0;';
+        var path = document.createElementNS(svgNs, 'path');
+        path.setAttribute('d', 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z');
+        svgIcon.appendChild(path);
+
+        var content = document.createElement('div');
+        content.style.cssText = 'flex:1;min-width:0;';
+
+        var title = document.createElement('div');
+        title.style.cssText = 'font-size:15px;color:#fff;font-weight:500;line-height:20px;';
+        title.textContent = 'Cài đặt LiteTube';
+
+        var subtitle = document.createElement('div');
+        subtitle.style.cssText = 'font-size:12px;color:#aaa;line-height:16px;margin-top:2px;';
+        subtitle.textContent = 'Chặn QC, SponsorBlock, Dislike, độ mờ nền, tải video...';
+
+        content.appendChild(title);
+        content.appendChild(subtitle);
+
+        var chevron = document.createElementNS(svgNs, 'svg');
+        chevron.setAttribute('viewBox', '0 0 24 24');
+        chevron.setAttribute('width', '20');
+        chevron.setAttribute('height', '20');
+        chevron.style.cssText = 'fill:#aaa;flex-shrink:0;';
+        var chevronPath = document.createElementNS(svgNs, 'path');
+        chevronPath.setAttribute('d', 'M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z');
+        chevron.appendChild(chevronPath);
+
+        row.appendChild(svgIcon);
+        row.appendChild(content);
+        row.appendChild(chevron);
+
+        row.onclick = function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (window.AndroidBridge && typeof window.AndroidBridge.openSettings === 'function') {
+                window.AndroidBridge.openSettings();
+            }
+        };
+        return row;
+    }
+
     function injectSelectSiteItem() {
         try {
-            if (window.location.href.indexOf('select_site') === -1) {
+            if (!isSelectSiteUrl()) {
                 stopSelectSiteObserver();
+                removeSelectSiteItem();
                 return false;
             }
-            if (document.getElementById('ytlite-select-site-item')) {
-                stopSelectSiteObserver();
+
+            var existing = document.getElementById(ITEM_ID);
+            if (existing && isVisibleElement(existing)) {
                 return true;
             }
 
-            var container = document.querySelector(
-                'ytm-settings-options, ytm-item-section-renderer, #contents, .item-section-renderer-contents, div[role="navigation"]'
-            );
-            if (!container) {
-                var firstRow = document.querySelector(
-                    'ytm-compact-link-renderer, ytm-settings-compact-link-renderer, [role="button"], div.menu-item'
-                );
-                if (firstRow && firstRow.parentNode) {
-                    container = firstRow.parentNode;
-                }
-            }
+            var container = findVisibleSelectSiteContainer();
             if (!container) return false;
 
-            var row = document.createElement('div');
-            row.id = 'ytlite-select-site-item';
-            row.setAttribute('role', 'button');
-            row.setAttribute('tabindex', '0');
-            row.style.cssText = 'display:flex;align-items:center;padding:14px 16px;cursor:pointer;background:transparent;border-bottom:1px solid rgba(255,255,255,0.08);-webkit-tap-highlight-color:rgba(255,255,255,0.1);user-select:none;box-sizing:border-box;';
-
-            var svgNs = 'http://www.w3.org/2000/svg';
-            var svgIcon = document.createElementNS(svgNs, 'svg');
-            svgIcon.setAttribute('viewBox', '0 0 24 24');
-            svgIcon.setAttribute('width', '24');
-            svgIcon.setAttribute('height', '24');
-            svgIcon.style.cssText = 'fill:#fff;margin-right:16px;flex-shrink:0;';
-            var path = document.createElementNS(svgNs, 'path');
-            path.setAttribute('d', 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z');
-            svgIcon.appendChild(path);
-
-            var content = document.createElement('div');
-            content.style.cssText = 'flex:1;min-width:0;';
-
-            var title = document.createElement('div');
-            title.style.cssText = 'font-size:15px;color:#fff;font-weight:500;line-height:20px;';
-            title.textContent = 'Cài đặt LiteTube';
-
-            var subtitle = document.createElement('div');
-            subtitle.style.cssText = 'font-size:12px;color:#aaa;line-height:16px;margin-top:2px;';
-            subtitle.textContent = 'Chặn QC, SponsorBlock, Dislike, phát nền, tải video...';
-
-            content.appendChild(title);
-            content.appendChild(subtitle);
-
-            var chevron = document.createElementNS(svgNs, 'svg');
-            chevron.setAttribute('viewBox', '0 0 24 24');
-            chevron.setAttribute('width', '20');
-            chevron.setAttribute('height', '20');
-            chevron.style.cssText = 'fill:#aaa;flex-shrink:0;';
-            var chevronPath = document.createElementNS(svgNs, 'path');
-            chevronPath.setAttribute('d', 'M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z');
-            chevron.appendChild(chevronPath);
-
-            row.appendChild(svgIcon);
-            row.appendChild(content);
-            row.appendChild(chevron);
-
-            row.onclick = function(e) {
-                e.preventDefault();
-                e.stopPropagation();
-                if (window.AndroidBridge && typeof window.AndroidBridge.openSettings === 'function') {
-                    window.AndroidBridge.openSettings();
+            var row = existing || createSelectSiteRow();
+            if (row.parentNode !== container || row !== container.firstChild) {
+                if (container.firstChild) {
+                    container.insertBefore(row, container.firstChild);
+                } else {
+                    container.appendChild(row);
                 }
-            };
-
-            if (container.firstChild) {
-                container.insertBefore(row, container.firstChild);
-            } else {
-                container.appendChild(row);
             }
-            stopSelectSiteObserver();
-            return true;
+            return isVisibleElement(row);
         } catch (e) {
             return false;
         }
     }
 
-    function checkRouteForSelectSite() {
-        if (window.location.href.indexOf('select_site') === -1) {
-            stopSelectSiteObserver();
-            return;
-        }
-        if (injectSelectSiteItem()) return;
-        if (!selectSiteObserver && window.MutationObserver) {
-            selectSiteObserver = new MutationObserver(function() {
+    function scheduleSelectSiteInject() {
+        if (selectSiteRaf) return;
+        if (typeof window.requestAnimationFrame === 'function') {
+            selectSiteRaf = window.requestAnimationFrame(function() {
+                selectSiteRaf = 0;
                 injectSelectSiteItem();
             });
+        } else {
+            injectSelectSiteItem();
+        }
+    }
+
+    function checkRouteForSelectSite() {
+        if (!isSelectSiteUrl()) {
+            stopSelectSiteObserver();
+            removeSelectSiteItem();
+            return;
+        }
+
+        injectSelectSiteItem();
+
+        // Keep observing while on select_site so SPA DOM swaps/hydration never wipe out the item
+        if (!selectSiteObserver && window.MutationObserver) {
             var root = document.body || document.documentElement;
             if (root) {
-                selectSiteObserver.observe(root, { childList: true, subtree: true });
+                selectSiteObserver = new MutationObserver(function() {
+                    if (!isSelectSiteUrl()) {
+                        stopSelectSiteObserver();
+                        removeSelectSiteItem();
+                        return;
+                    }
+                    var existing = document.getElementById(ITEM_ID);
+                    if (existing && existing.isConnected && !existing.closest('[hidden]') && existing.offsetHeight > 0) {
+                        return;
+                    }
+                    scheduleSelectSiteInject();
+                });
+                selectSiteObserver.observe(root, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['hidden']
+                });
             }
         }
     }
 
-    window.addEventListener('yt-navigate-finish', checkRouteForSelectSite, true);
-    window.addEventListener('popstate', checkRouteForSelectSite, true);
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', checkRouteForSelectSite, { once: true });
-    } else {
+    function scheduleRouteChecks() {
         checkRouteForSelectSite();
+        setTimeout(checkRouteForSelectSite, 80);
+        setTimeout(checkRouteForSelectSite, 300);
+        setTimeout(checkRouteForSelectSite, 750);
+    }
+
+    window.__liteTubeEnsureSelectSite = scheduleRouteChecks;
+
+    window.addEventListener('yt-navigate-finish', scheduleRouteChecks, true);
+    window.addEventListener('yt-page-data-updated', scheduleRouteChecks, true);
+    window.addEventListener('popstate', scheduleRouteChecks, true);
+    window.addEventListener('hashchange', scheduleRouteChecks, true);
+    try {
+        if (window.navigation && typeof window.navigation.addEventListener === 'function') {
+            window.navigation.addEventListener('navigatesuccess', scheduleRouteChecks);
+        }
+    } catch (e) {}
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', scheduleRouteChecks, { once: true });
+    } else {
+        scheduleRouteChecks();
     }
 
     function isWatchUrl(url) {
@@ -188,9 +302,10 @@
             if (url) {
                 var s = String(url);
                 if (isWatchUrl(s) && dispatchWatchUrl(s)) return;
-                setTimeout(checkRouteForSelectSite, 50);
             }
-            return origPushState.apply(history, arguments);
+            var ret = origPushState.apply(history, arguments);
+            scheduleRouteChecks();
+            return ret;
         };
 
         var origReplaceState = history.replaceState;
@@ -198,9 +313,10 @@
             if (url) {
                 var s = String(url);
                 if (isWatchUrl(s) && dispatchWatchUrl(s)) return;
-                setTimeout(checkRouteForSelectSite, 50);
             }
-            return origReplaceState.apply(history, arguments);
+            var ret = origReplaceState.apply(history, arguments);
+            scheduleRouteChecks();
+            return ret;
         };
     } catch (e) {}
 

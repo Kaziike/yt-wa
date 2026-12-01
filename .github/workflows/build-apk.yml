@@ -63,10 +63,10 @@ jobs:
           fi
 
           if [ "$SIGNING_MODE" = "release" ]; then
-            OUT_APK="${RUNNER_TEMP}/LiteTube-v1.0.0-release.apk"
+            OUT_APK="${RUNNER_TEMP}/LiteTube-v1.1.0-release.apk"
             STATUS_TEXT="Đã ký bằng Release Keystore cố định (GitHub Secrets)"
           else
-            OUT_APK="${RUNNER_TEMP}/LiteTube-v1.0.0-debugsigned.apk"
+            OUT_APK="${RUNNER_TEMP}/LiteTube-v1.1.0-debugsigned.apk"
             STATUS_TEXT="Tạm ký bằng Debug Keystore (chưa cấu hình GitHub Secrets)"
           fi
 

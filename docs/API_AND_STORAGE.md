@@ -52,6 +52,7 @@ Mọi Intent không mang đúng `EXTRA_PIP_TOKEN` đều bị từ chối ngay l
   - `adblock_enabled` (`Boolean`, mặc định `true`) -> JSON key `adblock`
   - `sponsorblock_enabled` (`Boolean`, mặc định `true`) -> JSON key `sponsorBlock`
   - `return_dislike_enabled` (`Boolean`, mặc định `true`) -> JSON key `returnDislike`
+  - `ambient_blur_px` (`Int`, phạm vi `0..120`, mặc định `50`) -> JSON key `ambientBlur`
   - `background_play_enabled` (`Boolean`, mặc định `true`) -> JSON key `backgroundPlay`
   - `auto_pip_enabled` (`Boolean`, mặc định `true`) -> JSON key `autoPip`
   - `preload_cache_enabled` (`Boolean`, mặc định `true`) -> JSON key `preloadCache`

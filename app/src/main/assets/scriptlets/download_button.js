@@ -59,16 +59,33 @@
         return svg;
     }
 
+    function isVisibleElement(el) {
+        if (!el || !el.isConnected) return false;
+        if (el.closest && el.closest('[hidden]')) return false;
+        try {
+            var cs = window.getComputedStyle(el);
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+            var r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        } catch (e) {
+            return el.offsetWidth > 0 && el.offsetHeight > 0;
+        }
+    }
+
     function isNativeDownloadElement(el) {
         if (!el || !el.closest) return false;
-        if (el.closest('#' + BTN_ID) || el.closest('#' + SHORTS_BTN_ID)) return false;
+        if (el.closest('#' + BTN_ID) || el.closest('.' + SHORTS_BTN_ID)) return false;
 
         var renderer = el.closest('ytm-download-button-renderer, ytm-menu-service-item-download-renderer');
         if (renderer) return true;
 
         var btn = el.closest('button, [role="button"]');
         if (!btn) return false;
-        if (!btn.closest('ytm-slim-video-action-bar-renderer, .slim-video-action-bar-actions, ytm-slim-video-metadata-section-renderer, reel-action-bar-view-model')) {
+        if (!btn.closest(
+            '.ytCompactifyVideoActionBarViewModelActionButtons, ' +
+            'ytm-slim-video-action-bar-renderer, .slim-video-action-bar-actions, ' +
+            'ytm-slim-video-metadata-section-renderer, reel-action-bar-view-model'
+        )) {
             return false;
         }
 
@@ -79,75 +96,112 @@
             label.indexOf('ngoại tuyến') !== -1;
     }
 
-    function hasVisibleNativeDownloadButton(actionBar) {
-        if (!actionBar) return false;
-        var nativeRenderer = actionBar.querySelector('ytm-download-button-renderer');
-        if (nativeRenderer && nativeRenderer.offsetWidth > 0 && nativeRenderer.offsetHeight > 0) {
-            return true;
-        }
-        var buttons = actionBar.querySelectorAll('button');
-        for (var i = 0; i < buttons.length; i++) {
-            var b = buttons[i];
-            if (b.id === BTN_ID) continue;
-            if (b.offsetWidth <= 0 && b.offsetHeight <= 0) continue;
-            var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).toLowerCase();
-            if (lbl.indexOf('tải xuống') !== -1 || lbl.indexOf('download') !== -1) {
-                return true;
+    function findTargetWatchActionBar() {
+        var compactBars = document.querySelectorAll('.ytCompactifyVideoActionBarViewModelActionButtons');
+        for (var i = 0; i < compactBars.length; i++) {
+            if (isVisibleElement(compactBars[i])) {
+                return { bar: compactBars[i], isCompact: true };
             }
         }
-        return false;
+        var legacyBars = document.querySelectorAll(
+            'ytm-slim-video-action-bar-renderer .slim-video-action-bar-actions, ytm-slim-video-action-bar-renderer'
+        );
+        for (var j = 0; j < legacyBars.length; j++) {
+            if (isVisibleElement(legacyBars[j])) {
+                return { bar: legacyBars[j], isCompact: false };
+            }
+        }
+        return null;
+    }
+
+    function findLikeDirectChild(bar) {
+        if (!bar) return null;
+        var likeNode = bar.querySelector(
+            'segmented-like-dislike-button-view-model, ytm-segmented-like-dislike-button-renderer, like-button-view-model, dislike-button-view-model'
+        );
+        if (!likeNode) return null;
+        var cur = likeNode;
+        while (cur && cur.parentNode && cur.parentNode !== bar) {
+            cur = cur.parentNode;
+        }
+        return (cur && cur.parentNode === bar) ? cur : null;
+    }
+
+    function containerHasGap(bar) {
+        try {
+            var cs = window.getComputedStyle(bar);
+            if (!cs) return false;
+            var colGap = parseFloat(cs.columnGap || cs.gap || '0');
+            return isFinite(colGap) && colGap > 0;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function hideDuplicateNativeDownloadInBar(bar) {
+        try {
+            var nativeDl = bar.querySelectorAll('ytm-download-button-renderer');
+            for (var i = 0; i < nativeDl.length; i++) {
+                nativeDl[i].style.display = 'none';
+            }
+        } catch (e) {}
     }
 
     function injectWatchDownloadButton() {
-        var bar = document.querySelector(
-            'ytm-slim-video-action-bar-renderer .slim-video-action-bar-actions, ytm-slim-video-action-bar-renderer'
-        );
-        if (!bar) return false;
+        var target = findTargetWatchActionBar();
+        if (!target || !target.bar) return false;
+        var bar = target.bar;
 
-        if (document.getElementById(BTN_ID)) return true;
-        if (hasVisibleNativeDownloadButton(bar)) return true;
+        var existing = document.getElementById(BTN_ID);
+        if (existing && existing.parentNode === bar && isVisibleElement(existing)) {
+            return true;
+        }
 
         var light = isLightTheme();
         var fg = light ? '#0f0f0f' : '#f1f1f1';
         var bg = light ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.10)';
+        var hasGap = containerHasGap(bar);
+        var marginRule = hasGap ? 'margin:0;' : 'margin:0 0 0 8px;';
 
-        var btn = document.createElement('button');
-        btn.id = BTN_ID;
-        btn.type = 'button';
-        btn.setAttribute('aria-label', 'Tải video xuống');
+        var btn = existing;
+        if (!btn) {
+            btn = document.createElement('button');
+            btn.id = BTN_ID;
+            btn.type = 'button';
+            btn.setAttribute('aria-label', 'Tải video xuống');
+            btn.setAttribute('title', 'Tải xuống');
+            btn.appendChild(createDownloadSvg(20, fg));
+            btn.addEventListener('click', function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                triggerNativeDownload();
+            }, false);
+        }
+
+        // Icon-only compact circular button matching YouTube Mobile action bar height (36px)
         btn.style.cssText =
-            'display:inline-flex;align-items:center;justify-content:center;gap:6px;' +
-            'height:36px;padding:0 14px;margin:0 0 0 8px;border:none;border-radius:18px;' +
+            'display:inline-flex;align-items:center;justify-content:center;' +
+            'width:36px;height:36px;min-width:36px;padding:0;' + marginRule +
+            'border:none;border-radius:50%;' +
             'background:' + bg + ';color:' + fg + ';' +
-            'font-family:Roboto,Arial,sans-serif;font-size:13px;font-weight:500;' +
-            'line-height:36px;white-space:nowrap;flex-shrink:0;cursor:pointer;' +
+            'flex-shrink:0;cursor:pointer;' +
             'box-sizing:border-box;-webkit-tap-highlight-color:transparent;';
 
-        btn.appendChild(createDownloadSvg(20, fg));
+        hideDuplicateNativeDownloadInBar(bar);
 
-        var txt = document.createElement('span');
-        txt.textContent = 'Tải xuống';
-        btn.appendChild(txt);
-
-        btn.addEventListener('click', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            triggerNativeDownload();
-        }, false);
-
-        var likeBlock = bar.querySelector(
-            'segmented-like-dislike-button-view-model, ytm-segmented-like-dislike-button-renderer'
-        );
-        if (likeBlock && likeBlock.parentNode === bar) {
-            if (likeBlock.nextSibling) {
-                bar.insertBefore(btn, likeBlock.nextSibling);
+        var likeChild = findLikeDirectChild(bar);
+        if (likeChild) {
+            if (likeChild.nextSibling) {
+                bar.insertBefore(btn, likeChild.nextSibling);
             } else {
                 bar.appendChild(btn);
             }
         } else {
             bar.appendChild(btn);
         }
-        return true;
+
+        // If we mounted into a fallback container before compact bar rendered, keep watching briefly
+        return target.isCompact;
     }
 
     function findActiveShortsReel() {
@@ -190,14 +244,7 @@
             'cursor:pointer;padding:0;-webkit-tap-highlight-color:transparent;';
         circle.appendChild(createDownloadSvg(24, '#ffffff'));
 
-        var label = document.createElement('span');
-        label.style.cssText =
-            'margin-top:4px;font-size:12px;font-weight:500;color:#fff;' +
-            'text-shadow:0 1px 2px rgba(0,0,0,0.65);font-family:Roboto,Arial,sans-serif;';
-        label.textContent = 'Tải';
-
         wrapper.appendChild(circle);
-        wrapper.appendChild(label);
 
         wrapper.addEventListener('click', function(e) {
             e.preventDefault();
