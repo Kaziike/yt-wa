@@ -10,6 +10,7 @@
     var SHORTS_BTN_ID = '__lt_shorts_download_btn';
 
     var actionBarMenuUntil = 0;
+    var heuristicMenuUntil = 0;
     var menuObserver = null;
     var menuObserverTimer = null;
     var menuInjectRaf = 0;
@@ -94,7 +95,9 @@
 
         try {
             var backdrop = document.querySelector(
-                '.bottom-sheet-overlay, c3-overlay, .modal-overlay, [class*="scrim" i], ' +
+                '.ytSpecBottomSheetLayoutScrim, [class*="BottomSheetLayoutScrim"], ' +
+                '.bottom-sheet-overlay, c3-overlay, .modal-overlay, ' +
+                '[class*="scrim" i], [class*="backdrop" i], ' +
                 'ytm-bottom-sheet-renderer button[aria-label*="Đóng" i], ' +
                 'ytm-bottom-sheet-renderer button[aria-label*="Close" i]'
             );
@@ -110,17 +113,8 @@
 
     function isWatchActionBarOverflowTrigger(el) {
         if (!el || !el.closest) return false;
-        var btn = el.closest('button, [role="button"]');
+        var btn = el.closest('button, [role="button"], button-view-model');
         if (!btn) return false;
-
-        var actionBar = btn.closest(
-            '.ytCompactifyVideoActionBarViewModelActionButtons, ' +
-            '.ytCompactifyVideoActionBarViewModelHost, ' +
-            'yt-compactify-video-action-bar-view-model, ' +
-            'ytm-slim-video-action-bar-renderer, ' +
-            '.slim-video-action-bar-actions'
-        );
-        if (!actionBar) return false;
 
         // Ignore Like / Dislike / Subscribe buttons
         if (btn.closest(
@@ -130,6 +124,25 @@
         )) {
             return false;
         }
+
+        // Exclude recommended video cards and comments
+        if (btn.closest(
+            'ytm-compact-video-renderer, ytm-video-with-context-renderer, ' +
+            'ytm-rich-item-renderer, ytm-comment-thread-renderer, ytm-comment-renderer, ' +
+            'ytm-engagement-panel'
+        )) {
+            return false;
+        }
+
+        var actionBar = btn.closest(
+            '.ytCompactifyVideoActionBarViewModelActionButtons, ' +
+            '.ytCompactifyVideoActionBarViewModelHost, ' +
+            'yt-compactify-video-action-bar-view-model, ' +
+            'ytm-slim-video-action-bar-renderer, ' +
+            '.slim-video-action-bar-actions, ' +
+            'ytm-slim-video-metadata-section-renderer'
+        );
+        if (!actionBar) return false;
 
         var label = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.textContent || '')).trim().toLowerCase();
         if (label.indexOf('thao tác khác') !== -1 ||
@@ -146,7 +159,7 @@
             return true;
         }
 
-        // Fallback: last visible button in .ytCompactifyVideoActionBarViewModelActionButtons is the '...' button
+        // Fallback: last visible button in the compact action buttons row is the '...' button
         var compactButtons = actionBar.classList && actionBar.classList.contains('ytCompactifyVideoActionBarViewModelActionButtons')
             ? actionBar
             : actionBar.querySelector('.ytCompactifyVideoActionBarViewModelActionButtons');
@@ -170,10 +183,11 @@
         var renderer = el.closest('ytm-download-button-renderer, ytm-menu-service-item-download-renderer');
         if (renderer) return true;
 
-        var btn = el.closest('button, [role="button"], [role="menuitem"], yt-list-item-view-model, ytm-menu-service-item-renderer');
+        var btn = el.closest('button, [role="button"], [role="menuitem"], yt-list-item-view-model, ytm-menu-service-item-renderer, ytm-menu-item');
         if (!btn) return false;
 
         var inActionOrSheet = btn.closest(
+            '.ytSpecBottomSheetLayoutContentWrapper, [class*="BottomSheetLayoutContentWrapper"], ' +
             '.ytCompactifyVideoActionBarViewModelActionButtons, ' +
             'ytm-slim-video-action-bar-renderer, .slim-video-action-bar-actions, ' +
             'ytm-slim-video-metadata-section-renderer, reel-action-bar-view-model, ' +
@@ -189,48 +203,84 @@
             label.indexOf('ngoại tuyến') !== -1;
     }
 
-    function findOpenBottomSheetListContainer() {
+    function looksLikeWatchOverflowSheet(container) {
+        if (!container) return false;
+        var text = (container.textContent || '').toLowerCase();
+        if (!text) return false;
+
+        // Exclude video player settings sheet & recommended video item sheets
+        if (text.indexOf('chất lượng') !== -1 ||
+            text.indexOf('quality') !== -1 ||
+            text.indexOf('tốc độ phát') !== -1 ||
+            text.indexOf('playback speed') !== -1 ||
+            text.indexOf('không quan tâm') !== -1 ||
+            text.indexOf('not interested') !== -1 ||
+            text.indexOf('không đề xuất kênh') !== -1 ||
+            text.indexOf('don\'t recommend channel') !== -1) {
+            return false;
+        }
+
+        var hasSave = text.indexOf('lưu') !== -1 || text.indexOf('save') !== -1;
+        var hasReport = text.indexOf('báo vi phạm') !== -1 || text.indexOf('report') !== -1;
+        return hasSave && hasReport;
+    }
+
+    function resolveListInsideSheet(root) {
+        if (!root) return null;
+        var itemSelectors = [
+            'yt-list-item-view-model',
+            'ytm-menu-service-item-renderer',
+            'ytm-menu-navigation-item-renderer',
+            'ytm-menu-item',
+            '.bottom-sheet-media-menu-item',
+            '[role="menuitem"]',
+            'button.menu-item-button',
+            'yt-list-view-model > *'
+        ];
+        for (var s = 0; s < itemSelectors.length; s++) {
+            var items = root.querySelectorAll(itemSelectors[s]);
+            for (var k = 0; k < items.length; k++) {
+                var item = items[k];
+                if (item.id === MENU_ITEM_ID) continue;
+                if (isVisibleElement(item) && item.parentNode && isVisibleElement(item.parentNode)) {
+                    return item.parentNode;
+                }
+            }
+        }
+
+        var listEl = root.querySelector(
+            'yt-list-view-model, .menu-content, [role="menu"], [role="list"]'
+        );
+        if (listEl && isVisibleElement(listEl)) {
+            return listEl;
+        }
+
+        return root;
+    }
+
+    function findOpenBottomSheetListContainer(strictTrigger) {
         var sheetRoots = document.querySelectorAll(
+            '.ytSpecBottomSheetLayoutContentWrapper, [class*="BottomSheetLayoutContentWrapper"], ' +
             'bottom-sheet-container, .bottom-sheet-container, .bottom-sheet-layout, ' +
             'ytm-bottom-sheet-renderer, yt-sheet-view-model, ' +
             'tp-yt-iron-dropdown[opened], dialog[open], [role="dialog"], [role="menu"]'
         );
 
-        // Iterate from newest (last in DOM) to oldest so active modal overlay wins
+        // Iterate from newest (last in DOM) to oldest so the active top-most bottom sheet wins
         for (var i = sheetRoots.length - 1; i >= 0; i--) {
             var root = sheetRoots[i];
             if (!isVisibleElement(root)) continue;
-
-            // Skip engagement panels (comments / description / chapters)
             if (root.closest && root.closest('ytm-engagement-panel')) continue;
 
-            // Prefer the exact parent of rendered menu items so styling & ordering align natively
-            var itemSelectors = [
-                'yt-list-item-view-model',
-                'ytm-menu-service-item-renderer',
-                'ytm-menu-navigation-item-renderer',
-                'ytm-menu-item',
-                '.bottom-sheet-media-menu-item',
-                '[role="menuitem"]',
-                'button.menu-item-button',
-                'yt-list-view-model > *'
-            ];
-            for (var s = 0; s < itemSelectors.length; s++) {
-                var items = root.querySelectorAll(itemSelectors[s]);
-                for (var k = 0; k < items.length; k++) {
-                    var item = items[k];
-                    if (item.id === MENU_ITEM_ID) continue;
-                    if (isVisibleElement(item) && item.parentNode && isVisibleElement(item.parentNode)) {
-                        return { list: item.parentNode, sheetRoot: root };
-                    }
-                }
+            // When using fallback heuristic mode (tap wasn't explicitly matched on action bar),
+            // require the sheet content to match the Watch '...' menu (Save + Report)
+            if (!strictTrigger && !looksLikeWatchOverflowSheet(root)) {
+                continue;
             }
 
-            var listEl = root.querySelector(
-                'yt-list-view-model, .menu-content, .bottom-sheet-layout-content-wrapper'
-            );
-            if (listEl && isVisibleElement(listEl)) {
-                return { list: listEl, sheetRoot: root };
+            var list = resolveListInsideSheet(root);
+            if (list && isVisibleElement(list)) {
+                return { list: list, sheetRoot: root };
             }
         }
         return null;
@@ -240,7 +290,7 @@
         if (!list) return false;
         var items = list.querySelectorAll(
             'yt-list-item-view-model, ytm-menu-service-item-renderer, ytm-menu-service-item-download-renderer, ' +
-            '.bottom-sheet-media-menu-item, button, [role="menuitem"], [role="button"]'
+            'ytm-menu-item, .bottom-sheet-media-menu-item, button, [role="menuitem"], [role="button"]'
         );
         for (var i = 0; i < items.length; i++) {
             var it = items[i];
@@ -266,13 +316,17 @@
 
     function injectDownloadMenuItem() {
         menuInjectRaf = 0;
-        if (Date.now() > actionBarMenuUntil) {
+        var now = Date.now();
+        var strictActive = now <= actionBarMenuUntil;
+        var heuristicActive = now <= heuristicMenuUntil;
+
+        if (!strictActive && !heuristicActive) {
             stopMenuObserver();
             return false;
         }
         if (!core.extractVideoId()) return false;
 
-        var target = findOpenBottomSheetListContainer();
+        var target = findOpenBottomSheetListContainer(strictActive);
         if (!target || !target.list) return false;
 
         var list = target.list;
@@ -297,7 +351,7 @@
             row.id = MENU_ITEM_ID;
             row.setAttribute('role', 'menuitem');
             row.setAttribute('tabindex', '0');
-            row.setAttribute('aria-label', 'Tải video xuống');
+            row.setAttribute('aria-label', 'Tải xuống');
 
             var iconWrap = document.createElement('span');
             iconWrap.style.cssText =
@@ -307,9 +361,9 @@
 
             var label = document.createElement('span');
             label.style.cssText =
-                'font-family:Roboto,Arial,sans-serif;font-size:15px;font-weight:400;' +
+                'font-family:Roboto,Arial,sans-serif;font-size:15px;font-weight:500;' +
                 'line-height:20px;color:' + fg + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
-            label.textContent = 'Tải video xuống';
+            label.textContent = 'Tải xuống';
 
             row.appendChild(iconWrap);
             row.appendChild(label);
@@ -348,27 +402,37 @@
         }
     }
 
-    function armOverflowMenuInjection() {
+    function armOverflowMenuInjection(strict) {
         if (!isWatchRoute() || !core.extractVideoId()) return;
-        actionBarMenuUntil = Date.now() + 3500;
-        stopMenuObserver();
+        var until = Date.now() + 3500;
+        if (strict) {
+            actionBarMenuUntil = Math.max(actionBarMenuUntil, until);
+        } else {
+            heuristicMenuUntil = Math.max(heuristicMenuUntil, until);
+        }
 
         setTimeout(injectDownloadMenuItem, 60);
         setTimeout(injectDownloadMenuItem, 220);
+        setTimeout(injectDownloadMenuItem, 500);
 
-        if (window.MutationObserver) {
+        if (!menuObserver && window.MutationObserver) {
             var root = document.body || document.documentElement;
             if (root) {
                 menuObserver = new MutationObserver(function() {
                     scheduleMenuInject();
                 });
-                menuObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'opened', 'hidden'] });
+                menuObserver.observe(root, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['open', 'opened', 'hidden', 'class', 'style']
+                });
                 menuObserverTimer = setTimeout(stopMenuObserver, 3500);
             }
         }
     }
 
-    // --- Shorts download button (unchanged, for /shorts/ routes) ---
+    // --- Shorts download button (for /shorts/ routes) ---
     function findActiveShortsReel() {
         var active = document.querySelector(
             'ytm-reel-video-renderer[is-active], .reel-video-in-sequence[is-active]'
@@ -464,29 +528,43 @@
         shortsObserverTimer = setTimeout(stopShortsObserver, 10000);
     }
 
-    // Track taps on the '...' overflow button in the Watch action bar row
-    document.addEventListener('pointerdown', function(e) {
-        try {
-            if (isWatchActionBarOverflowTrigger(e.target)) {
-                armOverflowMenuInjection();
-            }
-        } catch (err) {}
-    }, true);
+    function handleInteractionForOverflowMenu(target) {
+        if (!isWatchRoute() || !target || !target.closest) return;
+        if (target.closest('#' + MENU_ITEM_ID)) return;
+
+        if (isWatchActionBarOverflowTrigger(target)) {
+            armOverflowMenuInjection(true);
+            return;
+        }
+
+        // Safety net: if user tapped a button outside the video player (in case YouTube changes '...' classes),
+        // arm heuristic mode which ONLY injects into sheets matching Watch '...' (Save + Report)
+        var btn = target.closest('button, [role="button"], button-view-model');
+        if (btn && !btn.closest('#movie_player, .html5-video-player, #player-container-id, .ytSpecBottomSheetLayoutContentWrapper')) {
+            armOverflowMenuInjection(false);
+        }
+    }
+
+    ['pointerdown', 'touchstart'].forEach(function(evt) {
+        document.addEventListener(evt, function(e) {
+            try {
+                handleInteractionForOverflowMenu(e.target);
+            } catch (err) {}
+        }, true);
+    });
 
     // Intercept clicks on YouTube's built-in "Download / Tải xuống" button (both action bar and '...' menu)
     document.addEventListener('click', function(e) {
         try {
-            if (isWatchActionBarOverflowTrigger(e.target)) {
-                armOverflowMenuInjection();
-                return;
-            }
             if (isNativeDownloadElement(e.target)) {
                 e.preventDefault();
                 e.stopPropagation();
                 e.stopImmediatePropagation();
                 dismissYouTubeSheet();
                 triggerNativeDownload();
+                return;
             }
+            handleInteractionForOverflowMenu(e.target);
         } catch (err) {}
     }, true);
 
@@ -516,7 +594,7 @@
 
     window.__liteTubeDownloadBtn = {
         trigger: triggerNativeDownload,
-        armOverflowMenu: armOverflowMenuInjection,
+        armOverflowMenu: function() { armOverflowMenuInjection(true); },
         ensureMounted: ensureShortsButtonMounted
     };
 })();
