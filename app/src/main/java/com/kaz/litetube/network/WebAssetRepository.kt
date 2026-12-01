@@ -18,6 +18,12 @@ object WebAssetRepository {
         private set
     var browseInterceptorJs: String = ""
         private set
+    var sponsorBlockJs: String = ""
+        private set
+    var returnDislikeJs: String = ""
+        private set
+    var downloadButtonJs: String = ""
+        private set
     var injectBaseUxCssJs: String = ""
         private set
     var injectCosmeticCssJs: String = ""
@@ -37,6 +43,9 @@ object WebAssetRepository {
             pipControllerJs = readAssetText(app, "scriptlets/pip_controller.js")
             youtubeDefuserJs = readAssetText(app, "scriptlets/youtube_defuser.js")
             browseInterceptorJs = readAssetText(app, "scriptlets/browse_interceptor.js")
+            sponsorBlockJs = readAssetText(app, "scriptlets/sponsorblock.js")
+            returnDislikeJs = readAssetText(app, "scriptlets/return_dislike.js")
+            downloadButtonJs = readAssetText(app, "scriptlets/download_button.js")
 
             val baseUxCss = readAssetText(app, "filters/base_ux.css")
             if (baseUxCss.isNotEmpty()) {

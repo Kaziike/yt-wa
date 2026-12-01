@@ -57,13 +57,16 @@ class AppWebViewClient(
                 return
             }
 
-            updateSettingsBootstrap(webView)
+            registerSettingsBootstrap(webView)
 
             val scripts = buildList {
                 if (WebAssetRepository.coreBridgeJs.isNotEmpty()) add(WebAssetRepository.coreBridgeJs)
                 if (WebAssetRepository.pipControllerJs.isNotEmpty()) add(WebAssetRepository.pipControllerJs)
                 if (WebAssetRepository.youtubeDefuserJs.isNotEmpty()) add(WebAssetRepository.youtubeDefuserJs)
                 if (WebAssetRepository.browseInterceptorJs.isNotEmpty()) add(WebAssetRepository.browseInterceptorJs)
+                if (WebAssetRepository.sponsorBlockJs.isNotEmpty()) add(WebAssetRepository.sponsorBlockJs)
+                if (WebAssetRepository.returnDislikeJs.isNotEmpty()) add(WebAssetRepository.returnDislikeJs)
+                if (WebAssetRepository.downloadButtonJs.isNotEmpty()) add(WebAssetRepository.downloadButtonJs)
                 if (WebAssetRepository.injectBaseUxCssJs.isNotEmpty()) add(WebAssetRepository.injectBaseUxCssJs)
                 if (WebAssetRepository.injectCosmeticCssJs.isNotEmpty()) add(WebAssetRepository.injectCosmeticCssJs)
                 if (!isBrowseMode && WebAssetRepository.injectPlayerUiCssJs.isNotEmpty()) {
@@ -83,8 +86,13 @@ class AppWebViewClient(
     }
 
     fun updateSettingsBootstrap(webView: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        // Re-register the full ordered list so bootstrap globals always execute BEFORE all scriptlets
+        installDocumentStartScripts(webView)
+    }
+
+    private fun registerSettingsBootstrap(webView: WebView) {
         try {
-            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
             settingsBootstrapHandler?.remove()
             val settingsJson = AppSettings.toJson(appContext)
             lastSyncedSettingsJson = settingsJson
@@ -96,7 +104,7 @@ class AppWebViewClient(
                 YOUTUBE_SCRIPT_ORIGINS
             )
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to update bootstrap settings: ${e.message}")
+            Log.w(TAG, "Failed to register bootstrap settings: ${e.message}")
         }
     }
 
@@ -277,6 +285,15 @@ class AppWebViewClient(
         }
         if (WebAssetRepository.browseInterceptorJs.isNotEmpty()) {
             webView.evaluateJavascript(WebAssetRepository.browseInterceptorJs, null)
+        }
+        if (WebAssetRepository.sponsorBlockJs.isNotEmpty()) {
+            webView.evaluateJavascript(WebAssetRepository.sponsorBlockJs, null)
+        }
+        if (WebAssetRepository.returnDislikeJs.isNotEmpty()) {
+            webView.evaluateJavascript(WebAssetRepository.returnDislikeJs, null)
+        }
+        if (WebAssetRepository.downloadButtonJs.isNotEmpty()) {
+            webView.evaluateJavascript(WebAssetRepository.downloadButtonJs, null)
         }
         syncRuntimeSettingsAndStyles(webView, url, force = true)
     }

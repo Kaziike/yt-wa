@@ -100,7 +100,7 @@
 
             var subtitle = document.createElement('div');
             subtitle.style.cssText = 'font-size:12px;color:#aaa;line-height:16px;margin-top:2px;';
-            subtitle.textContent = 'Chặn quảng cáo, phát nền, popup, cache...';
+            subtitle.textContent = 'Chặn QC, SponsorBlock, Dislike, phát nền, tải video...';
 
             content.appendChild(title);
             content.appendChild(subtitle);

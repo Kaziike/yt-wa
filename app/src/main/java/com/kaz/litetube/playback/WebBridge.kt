@@ -11,6 +11,9 @@ class WebBridge(
         fun onOpenWatchLayer(rawUrl: String)
         fun onMinimizePlayer()
         fun onOpenSettings()
+        fun onFetchSponsorSegments(fromPlayer: Boolean, videoId: String)
+        fun onFetchDislikeCount(fromPlayer: Boolean, videoId: String)
+        fun onRequestDownload(videoId: String, title: String, channel: String)
         fun onMediaStateReceived(
             fromPlayer: Boolean,
             playing: Boolean,
@@ -44,6 +47,25 @@ class WebBridge(
     @JavascriptInterface
     fun openSettings() {
         listener?.onOpenSettings()
+    }
+
+    @JavascriptInterface
+    fun fetchSponsorSegments(videoId: String) {
+        if (videoId.isNotBlank()) {
+            listener?.onFetchSponsorSegments(fromPlayer = fromPlayer, videoId = videoId)
+        }
+    }
+
+    @JavascriptInterface
+    fun fetchDislikeCount(videoId: String) {
+        if (videoId.isNotBlank()) {
+            listener?.onFetchDislikeCount(fromPlayer = fromPlayer, videoId = videoId)
+        }
+    }
+
+    @JavascriptInterface
+    fun requestDownload(videoId: String, title: String, channel: String) {
+        listener?.onRequestDownload(videoId = videoId, title = title, channel = channel)
     }
 
     @JavascriptInterface

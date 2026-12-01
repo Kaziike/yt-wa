@@ -139,4 +139,31 @@ if (adShowingElement && video) {
 ## 6. `blocked_domains.txt` (Danh Sách Đen Domain)
 
 - **Vị trí file:** `app/src/main/assets/filters/blocked_domains.txt`
-- **Cấu trúc:** Mỗi dòng là một tên miền hoặc endpoint cần chặn tầng mạng. Tra cứu trong thời gian $O(1)$ tại `AdBlockEngine.kt`.
+- **Cấu trúc:** Mỗi dòng là một tên miền hoặc endpoint cần chặn tầng mạng. Tra cứu trong thời gian $O(k)$ tại `AdBlockEngine.kt`.
+
+---
+
+## 7. `sponsorblock.js` (Tự Động Tua Phân Đoạn Tài Trợ)
+
+- **Vị trí file:** `app/src/main/assets/scriptlets/sponsorblock.js`
+- **Cơ chế:** Khi phát hiện `videoId` mới (hoặc chuyển video SPA/Shorts), gọi `window.AndroidBridge.fetchSponsorSegments(videoId)`. Khi `SponsorBlockClient` trả phân đoạn qua `window.__liteTubeSponsor.onSegments(...)`:
+  - Vẽ vạch màu theo từng danh mục (`sponsor`, `selfpromo`, `interaction`, `intro`, `outro`, `preview`, `music_offtopic`) lên thanh tiến trình video.
+  - Theo dõi sự kiện `timeupdate` (event-driven, tự tránh lúc đang chạy quảng cáo SSAI), tự động tua tới cuối phân đoạn và hiển thị thông báo nổi TrustedHTML-safe kèm nút **Hoàn tác** để tua ngược lại và không tua lại phân đoạn đó trong phiên xem.
+
+---
+
+## 8. `return_dislike.js` (Hiện Lại Số Lượt Dislike)
+
+- **Vị trí file:** `app/src/main/assets/scriptlets/return_dislike.js`
+- **Cơ chế:** Gọi `window.AndroidBridge.fetchDislikeCount(videoId)` và nhận dữ liệu tại `window.__liteTubeRyd.onVotes(...)`.
+  - Hỗ trợ nhiều biến thể DOM của `m.youtube.com` (`dislike-button-view-model`, `segmented-like-dislike-button-view-model`, `yt-spec-button-shape-next--segmented-end`) trên cả trang Watch lẫn Shorts.
+  - Định dạng số gọn theo ngôn ngữ (`1,2 N`, `1,5 Tr` cho tiếng Việt; `1.2K`, `1.5M` cho tiếng Anh), cập nhật lạc quan khi bấm nút Dislike và vẽ thanh tỷ lệ Like/Dislike 2px phía dưới cụm nút.
+
+---
+
+## 9. `download_button.js` (Nút Tải Video Xuống)
+
+- **Vị trí file:** `app/src/main/assets/scriptlets/download_button.js`
+- **Cơ chế:**
+  - Chặn sự kiện click ở Capture Phase trên nút "Download / Tải xuống" mặc định của YouTube để chuyển hướng sang trình tải native thay vì hộp thoại YouTube Premium.
+  - Tự động chèn nút pill **"Tải xuống"** chuẩn Material vào thanh thao tác trang Watch (và nút tròn **"Tải"** trên YouTube Shorts) hoàn toàn không dùng `innerHTML`, gọi `window.AndroidBridge.requestDownload(videoId, title, channel)`.

@@ -42,10 +42,19 @@
 * Truy cập mục **Cài đặt LiteTube** ngay trong trang cài đặt tài khoản (`https://m.youtube.com/select_site`).
 * Tùy chỉnh tức thì qua `BottomSheetDialog` chuẩn Material:
   * Bật / tắt Chặn quảng cáo & Tua SSAI.
+  * Bật / tắt **SponsorBlock** (tự động tua quảng cáo tài trợ, tự quảng bá, intro/outro).
+  * Bật / tắt **Hiện lại số Dislike** (Return YouTube Dislike + thanh tỷ lệ Like/Dislike).
   * Bật / tắt Phát nhạc trong nền.
   * Bật / tắt Tự động mở Video Popup (PiP).
-  * Bật / tắt Lưu đệm tài nguyên tĩnh (`WebResourceCacheManager` hỗ trợ Gzip, Single-flight & chống lỗi Captive Portal).
-  * Xem dung lượng thực tế và xóa sạch bộ nhớ đệm bất đồng bộ không gây giật giao diện.
+  * Bật / tắt Lưu đệm tài nguyên tĩnh (`WebResourceCacheManager`).
+  * Xem dung lượng thực tế, xóa sạch bộ nhớ đệm bất đồng bộ và tải nhanh video đang phát.
+
+---
+
+### ⏭️ 5. Tích Hợp SponsorBlock, Hiện Lại Số Dislike & Tải Video Xuống
+* **SponsorBlock (Ẩn Danh K-Anonymity):** Tự động tra cứu phân đoạn qua tiền tố mã băm SHA-256 (4 ký tự) từ tầng native Kotlin (không lộ Video ID và không bị chặn bởi CSP), hiển thị thanh đánh dấu phân đoạn theo màu trên thanh tiến trình, tự động bỏ qua các đoạn tài trợ/tự quảng bá/intro/outro kèm thông báo nổi **"Hoàn tác"** cho phép quay lại ngay nếu muốn xem.
+* **Return YouTube Dislike (RYD):** Khôi phục số lượt Dislike (định dạng gọn theo ngôn ngữ Việt/Anh) trên cả video thường lẫn YouTube Shorts, hỗ trợ cập nhật lạc quan khi bấm nút Dislike và hiển thị thanh tỷ lệ Like/Dislike ngay dưới nút tương tác.
+* **Tải Video & Âm Thanh Trực Tiếp (`NewPipeExtractor` + Native `MediaMuxer`):** Chạm nút **"Tải xuống"** ngay trên thanh thao tác video/Shorts (hoặc chặn trực tiếp nút tải mặc định thay vì bị nhắc YouTube Premium) để mở bảng chọn chất lượng (`2160p/1440p/1080p/720p/480p/360p MP4/WebM` hoặc chỉ âm thanh `M4A`). Tải nền qua `VideoDownloadService` (hỗ trợ chia đoạn Range, thử lại tự động, nút Hủy trên thông báo), tự ghép hình + tiếng bằng `MediaMuxer` native không cần FFmpeg và lưu thẳng vào `Downloads/LiteTube`.
 
 ---
 
@@ -87,13 +96,16 @@ File APK đầu ra nằm tại: `app/build/outputs/apk/release/app-release.apk` 
 │  • PlayerSheetController: Sliding Sheet, MiniPlayer Gestures │
 │  • PipController & FullscreenController: PiP & Xoay màn hình │
 │  • PlaybackCoordinator & MediaService: Đồng bộ MediaSession  │
-│  • AdBlockEngine & WebResourceCacheManager: Lọc O(k) & Cache │
+│  • AdBlockEngine, SponsorBlockClient & ReturnDislikeClient   │
+│  • VideoStreamExtractor, MediaMuxer & VideoDownloadService   │
 └──────────────────────────────┬───────────────────────────────┘
                                │ WebBridge (JavascriptInterface)
 ┌──────────────────────────────▼───────────────────────────────┐
 │              TẦNG WEB SHIELDS (ASSETS SCRIPTLETS)            │
 │  • yt_core_bridge.js: State Machine & IPC tiết lưu sự kiện   │
 │  • youtube_defuser.js: Khử InnerTube, SSAI & Auto-Unmute     │
+│  • sponsorblock.js & return_dislike.js: Tua tài trợ & RYD    │
+│  • download_button.js: Nút Tải xuống & chặn upsell Premium   │
 │  • pip_controller.js: Cô lập DOM PiP & Resync trình phát     │
 │  • browse_interceptor.js: Bắt SPA Watch & Cài đặt select_site│
 │  • cosmetic_rules.css & player_ui.css: Làm sạch giao diện    │

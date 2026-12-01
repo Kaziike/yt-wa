@@ -7,20 +7,22 @@ Tài liệu này mô tả giao thức giao tiếp giữa JavaScript và Kotlin N
 ## 1. Giao Tiếp Hai Chiều JavaScript ↔ Kotlin Native
 
 ### A. Chiều Web → Android: `WebBridge` (`window.AndroidBridge`)
-Lớp `com.kaz.litetube.playback.WebBridge` được tách độc lập khỏi `MainActivity` (có phương thức `detach()` gỡ tham chiếu khi hủy) và rút gọn còn đúng **3 phương thức `@JavascriptInterface`**:
+Lớp `com.kaz.litetube.playback.WebBridge` được tách độc lập khỏi `MainActivity` (có phương thức `detach()` gỡ tham chiếu khi hủy) với **7 phương thức `@JavascriptInterface`**:
 
 | Phương thức | Tham số | Chức năng |
 | :--- | :--- | :--- |
 | `openWatchLayer(url)` | `url: String` | Nhận URL video từ tầng Browse, xác thực domain YouTube qua `UrlUtils.normalizeWatchUrl()` trước khi mở trên `PlayerSheetController`. |
+| `minimizePlayer()` | *(Không có)* | Thu gọn tầng Player xuống MiniPlayer (`playerSheet.collapse()`). |
 | `openSettings()` | *(Không có)* | Mở `SettingsBottomSheet` khi người dùng chọn mục *"Cài đặt LiteTube"* tại `m.youtube.com/select_site`. |
+| `fetchSponsorSegments(videoId)` | `videoId: String` | Gọi `SponsorBlockClient` ở tầng native (qua tiền tố SHA-256 4 ký tự, vượt qua CSP `connect-src`) và trả kết quả về `window.__liteTubeSponsor.onSegments(...)`. |
+| `fetchDislikeCount(videoId)` | `videoId: String` | Gọi `ReturnDislikeClient` ở tầng native và trả kết quả về `window.__liteTubeRyd.onVotes(...)`. |
+| `requestDownload(videoId, title, channel)` | `videoId: String`, `title: String`, `channel: String` | Mở `DownloadBottomSheet` để trích xuất luồng video/âm thanh và tải xuống qua `VideoDownloadService`. |
 | `onMediaState(...)` | `playing: Boolean`, `videoId: String`, `title: String`, `channel: String`, `posMs: Long`, `durMs: Long`, `videoWidth: Int`, `videoHeight: Int` | Cổng đồng bộ duy nhất (đã chống trùng lặp và tiết lưu `>= 950ms` ở `yt_core_bridge.js`), cập nhật đồng thời `PlaybackState`, MiniPlayer, tỷ lệ PiP và `MediaService`. |
 
-### B. Chiều Android → Web: `PlaybackCoordinator.runPipCommand`
-Gửi biểu thức gọi hàm gọn nhẹ tới `window.__bravePip` (chỉ nạp lại script từ `WebAssetRepository` nếu trang trả về `'pip:missing'`):
-- `enter()` / `exit()` / `enterAudioOnlyFromPip()`
-- `play()` / `pause()` / `toggle()`
-- `next()` / `previous()` / `seekTo(ms)`
-- `setBackground(true|false)` / `resync()`
+### B. Chiều Android → Web: Lệnh Điều Khiển & Callback Kết Quả
+- **`PlaybackCoordinator.runPipCommand`** gửi biểu thức gọn nhẹ tới `window.__bravePip` (`enter`, `exit`, `enterAudioOnlyFromPip`, `play`, `pause`, `toggle`, `next`, `previous`, `seekTo(ms)`, `setBackground(bool)`, `resync`).
+- **`AppWebViewClient.syncRuntimeSettingsAndStyles`** đồng bộ cài đặt trực tiếp qua `window.__liteTube.applySettings(settingsJson)` (kích hoạt ngay listener trên `sponsorblock.js` và `return_dislike.js`).
+- **`MainActivity`** phản hồi kết quả API bất đồng bộ về đúng WebView yêu cầu qua `window.__liteTubeSponsor.onSegments(videoId, segmentsJson)` và `window.__liteTubeRyd.onVotes(videoId, statsJson)`.
 
 ---
 
@@ -47,10 +49,16 @@ Mọi Intent không mang đúng `EXTRA_PIP_TOKEN` đều bị từ chối ngay l
 ### A. Cấu Hình Ứng Dụng (`SharedPreferences`)
 - **Tên bảng lưu trữ:** `youtube_lite_prefs`.
 - **Các khóa cấu hình:**
-  - `adblock_enabled` (`Boolean`, mặc định `true`)
-  - `background_play_enabled` (`Boolean`, mặc định `true`)
-  - `auto_pip_enabled` (`Boolean`, mặc định `true`)
-  - `preload_cache_enabled` (`Boolean`, mặc định `true`)
+  - `adblock_enabled` (`Boolean`, mặc định `true`) -> JSON key `adblock`
+  - `sponsorblock_enabled` (`Boolean`, mặc định `true`) -> JSON key `sponsorBlock`
+  - `return_dislike_enabled` (`Boolean`, mặc định `true`) -> JSON key `returnDislike`
+  - `background_play_enabled` (`Boolean`, mặc định `true`) -> JSON key `backgroundPlay`
+  - `auto_pip_enabled` (`Boolean`, mặc định `true`) -> JSON key `autoPip`
+  - `preload_cache_enabled` (`Boolean`, mặc định `true`) -> JSON key `preloadCache`
+
+### C. Lưu Trữ Video Tải Xuống (`DownloadStorageHelper`)
+- **Thư mục đích:** `Downloads/LiteTube/` (trên Android 10+ API 29–34 ghi trực tiếp qua `MediaStore.Downloads.EXTERNAL_CONTENT_URI` với `IS_PENDING`, không cần quyền bộ nhớ; trên Android 8–9 API 26–28 lưu vào `Environment.DIRECTORY_DOWNLOADS/LiteTube` và quét `MediaScannerConnection`).
+- **Tệp tạm:** Lưu tạm trong `cacheDir/dl_tmp/` khi tải và ghép luồng `MediaMuxer`, tự động xóa sạch trong khối `finally` ngay sau khi hoàn tất/hủy/lỗi.
 
 ### B. Bộ Nhớ Đệm Tài Nguyên Tĩnh (`WebResourceCacheManager`)
 - **Tầng RAM:** `LruCache` tối đa `12 MB`.

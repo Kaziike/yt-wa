@@ -8,10 +8,14 @@
 
     var initialSettings = Object.assign({
         adblock: true,
+        sponsorBlock: true,
+        returnDislike: true,
         backgroundPlay: true,
         autoPip: true,
         preloadCache: true
     }, window.__liteTubeInitialSettings || {});
+
+    var settingsListeners = [];
 
     var state = {
         settings: initialSettings,
@@ -181,9 +185,18 @@
         } catch (e) {}
     }
 
+    function onSettingsChange(listener) {
+        if (typeof listener === 'function' && settingsListeners.indexOf(listener) === -1) {
+            settingsListeners.push(listener);
+        }
+    }
+
     function applySettings(settingsObj) {
         if (settingsObj && typeof settingsObj === 'object') {
             state.settings = Object.assign({}, state.settings, settingsObj);
+            for (var i = 0; i < settingsListeners.length; i++) {
+                try { settingsListeners[i](state.settings); } catch (e) {}
+            }
         }
         return JSON.stringify(state.settings);
     }
@@ -318,6 +331,7 @@
         syncMediaState: syncMediaState,
         syncWatchLayout: syncWatchLayout,
         applySettings: applySettings,
+        onSettingsChange: onSettingsChange,
         setMode: setMode,
         measureVideoRect: measureVideoRect,
         getBottomBarHeight: getBottomBarHeight,

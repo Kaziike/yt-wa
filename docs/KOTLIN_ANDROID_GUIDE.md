@@ -106,7 +106,25 @@ Quản lý việc lưu trữ và nạp các tài nguyên tĩnh của YouTube đ�
 
 Đóng gói việc truy xuất `SharedPreferences` cho các tùy chọn:
 - `isAdBlockEnabled` (Mặc định: `true`)
+- `isSponsorBlockEnabled` (Mặc định: `true`)
+- `isReturnDislikeEnabled` (Mặc định: `true`)
 - `isBackgroundPlayEnabled` (Mặc định: `true`)
 - `isAutoPipEnabled` (Mặc định: `true`)
 - `isPreloadCacheEnabled` (Mặc định: `true`)
-- **Đồng bộ xuống Web:** Hàm `toJson(context)` đóng gói cài đặt dạng JSON để truyền xuống `window.__bravePip.applySettings()` và `window.__braveSettings`.
+- **Đồng bộ xuống Web:** Hàm `toJson(context)` đóng gói cài đặt dạng JSON để truyền xuống `window.__liteTubeInitialSettings` và `window.__liteTube.applySettings(...)`.
+
+---
+
+## 6. `network/SponsorBlockClient.kt` & `network/ReturnDislikeClient.kt`
+
+Thực thi toàn bộ cuộc gọi HTTP bên thứ ba ở tầng Native Kotlin trên luồng nền (không bị chặn bởi CSP `connect-src` của `m.youtube.com`):
+- **`SponsorBlockClient`:** Tính mã băm `SHA-256` của `videoId`, chỉ gửi 4 ký tự đầu (`https://sponsor.ajay.app/api/skipSegments/{prefix}`) để bảo vệ quyền riêng tư K-Anonymity, giải nén gzip, lọc cục bộ đúng `videoID` và lưu cache LRU trong RAM 30 phút (kèm gộp request trùng).
+- **`ReturnDislikeClient`:** Gọi `https://returnyoutubedislikeapi.com/votes?videoId={id}`, giải nén gzip, cache LRU 15 phút và gộp request trùng.
+
+---
+
+## 7. Gói `download/` & `ui/DownloadBottomSheet.kt` - Tải Video & Ghép Luồng Native
+
+- **`NewPipeHttpDownloader` + `VideoStreamExtractor`:** Khởi tạo `NewPipeExtractor v0.27.1` dùng `HttpURLConnection`, phân tách và xếp hạng luồng Video (ưu tiên MP4 progressive, MP4 H.264 + M4A ghép bằng `MediaMuxer`, dự phòng WebM VP9 + Opus cho 2K/4K) và luồng Chỉ âm thanh (M4A/WebM).
+- **`MediaMuxerHelper`:** Dùng `android.media.MediaExtractor` + `android.media.MediaMuxer` tích hợp sẵn của Android để ghép hình ảnh & âm thanh thành `.mp4`/`.webm` không cần FFmpeg.
+- **`VideoDownloadService` (`foregroundServiceType="dataSync"`):** Hàng đợi tải nền bằng yêu cầu chia đoạn `Range` (4 MB/chunk, thử lại tối đa 3 lần), cập nhật thông báo tiến trình, hỗ trợ nút Hủy và lưu kết quả qua `DownloadStorageHelper` vào `Downloads/LiteTube` (`MediaStore.Downloads` trên Android 10+, `WRITE_EXTERNAL_STORAGE` + `MediaScannerConnection` trên Android 8–9).

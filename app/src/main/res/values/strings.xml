@@ -7,6 +7,10 @@
     <string name="settings_version">Phiên bản 1.0.0</string>
     <string name="setting_adblock_title">Chặn quảng cáo &amp; Tua SSAI 16x</string>
     <string name="setting_adblock_desc">Chặn tên miền quảng cáo và tự động bỏ qua quảng cáo ghép luồng</string>
+    <string name="setting_sponsorblock_title">Bỏ qua đoạn tài trợ (SponsorBlock)</string>
+    <string name="setting_sponsorblock_desc">Tự động tua qua quảng cáo tài trợ, tự quảng bá, intro/outro theo cộng đồng</string>
+    <string name="setting_return_dislike_title">Hiện lại số Dislike (RYD)</string>
+    <string name="setting_return_dislike_desc">Hiển thị số lượt không thích và thanh tỷ lệ Like/Dislike từ Return YouTube Dislike</string>
     <string name="setting_background_play_title">Phát nhạc trong nền</string>
     <string name="setting_background_play_desc">Duy trì âm thanh khi tắt màn hình hoặc chuyển ứng dụng</string>
     <string name="setting_auto_pip_title">Tự động mở Video Popup (PiP)</string>
@@ -17,5 +21,28 @@
     <string name="setting_cache_size_format">Bộ nhớ đệm đã lưu: %1$s</string>
     <string name="btn_clear_cache">Xóa bộ nhớ đệm</string>
     <string name="btn_reload_in_settings">Tải lại trang</string>
+    <string name="btn_download_current_video">Tải video đang phát</string>
     <string name="btn_close_settings">Đóng</string>
+
+    <!-- Download Bottom Sheet & Notifications -->
+    <string name="download_sheet_title">Tải video xuống</string>
+    <string name="download_loading">Đang phân tích luồng video…</string>
+    <string name="download_section_video">Video (Hình ảnh + Âm thanh)</string>
+    <string name="download_section_audio">Chỉ âm thanh (Nhạc)</string>
+    <string name="download_retry">Thử lại</string>
+    <string name="download_error_generic">Không thể lấy danh sách chất lượng video. Vui lòng thử lại.</string>
+    <string name="download_error_live">Không hỗ trợ tải trực tiếp video đang phát sóng (Livestream).</string>
+    <string name="download_error_no_streams">Không tìm thấy luồng tải xuống phù hợp cho video này.</string>
+    <string name="download_started_toast">Đang tải xuống: %1$s (%2$s)</string>
+    <string name="download_storage_permission_required">Cần cấp quyền bộ nhớ để lưu video vào thư mục Tải xuống</string>
+    <string name="download_notif_channel_name">Tải video LiteTube</string>
+    <string name="download_notif_channel_desc">Hiển thị tiến trình tải và lưu video từ LiteTube</string>
+    <string name="download_notif_preparing">Đang chuẩn bị tải xuống…</string>
+    <string name="download_notif_downloading">Đang tải xuống… %1$d%%</string>
+    <string name="download_notif_muxing">Đang ghép hình ảnh &amp; âm thanh…</string>
+    <string name="download_notif_saving">Đang lưu vào Downloads/LiteTube…</string>
+    <string name="download_notif_completed">Đã tải xong • Chạm để mở</string>
+    <string name="download_notif_failed">Tải xuống thất bại</string>
+    <string name="download_notif_cancelled">Đã hủy tải xuống</string>
+    <string name="download_action_cancel">Hủy</string>
 </resources>

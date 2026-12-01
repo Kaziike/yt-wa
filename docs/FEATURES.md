@@ -23,6 +23,9 @@ Tài liệu này tổng hợp toàn bộ các tính năng đã được triển 
 | **13. Cosmetic Filtering (Làm sạch DOM)** | Ẩn banner quảng cáo, gợi ý cài đặt ứng dụng YouTube và hộp thoại làm phiền. | **Đã triển khai** | `cosmetic_rules.css`<br>`AppWebViewClient.kt` |
 | **14. Tự động xoay toàn màn hình** | Tự động chuyển orientation sang LANDSCAPE khi bấm nút Fullscreen của video web. | **Đã triển khai** | `MainActivity.kt`<br>`activity_main.xml` |
 | **15. Tối ưu bộ nhớ & Chống đen hình** | Tắt `offscreenPreRaster` và đặt `setLayerType(LAYER_TYPE_NONE)` để tiết kiệm RAM. | **Đã triển khai** | `MainActivity.kt` |
+| **16. Tích hợp SponsorBlock (K-Anonymity)** | Tra cứu phân đoạn qua tiền tố SHA-256 4 ký tự ở tầng native, tự động tua phân đoạn tài trợ/tự quảng bá/intro/outro kèm nút Hoàn tác và vạch màu trên thanh tiến trình. | **Đã triển khai** | `SponsorBlockClient.kt`<br>`sponsorblock.js`<br>`WebBridge.kt`<br>`AppSettings.kt` |
+| **17. Hiện lại số Dislike (Return YouTube Dislike)** | Khôi phục số lượt Dislike (định dạng gọn Việt/Anh) trên cả video thường lẫn Shorts, cập nhật lạc quan khi bấm nút và vẽ thanh tỷ lệ Like/Dislike. | **Đã triển khai** | `ReturnDislikeClient.kt`<br>`return_dislike.js`<br>`WebBridge.kt`<br>`AppSettings.kt` |
+| **18. Tải Video & Âm Thanh Xuống** | Trích xuất luồng qua `NewPipeExtractor v0.27.1`, chọn chất lượng Video (MP4/WebM) hoặc Âm thanh (M4A) trên `DownloadBottomSheet`, tải nền Range-chunked qua `VideoDownloadService`, ghép luồng bằng `MediaMuxer` native và lưu vào `Downloads/LiteTube`. | **Đã triển khai** | `VideoStreamExtractor.kt`<br>`MediaMuxerHelper.kt`<br>`DownloadStorageHelper.kt`<br>`VideoDownloadService.kt`<br>`DownloadBottomSheet.kt`<br>`download_button.js` |
 
 ---
 

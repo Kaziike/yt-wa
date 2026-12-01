@@ -30,9 +30,11 @@ graph TD
         end
 
         subgraph "SERVICES & SINGLETONS"
-            MediaSvc["MediaService (Foreground)<br>- Quản lý MediaSessionCompat<br>- NotificationCompat.MediaStyle<br>- Giữ WakeLock tối đa 2 giờ"]
-            CacheMgr["WebResourceCacheManager<br>- Bộ nhớ đệm tài nguyên tĩnh (JS/CSS/Font)<br>- Chặn & trả cache tại shouldInterceptRequest"]
-            AdEngine["AdBlockEngine (Singleton)<br>- Nạp blocked_domains.txt<br>- Khớp URL O(1)"]
+            MediaSvc["MediaService (Foreground)<br>- Quản lý MediaSessionCompat<br>- NotificationCompat.MediaStyle<br>- Giữ WakeLock tối đa 3 giờ"]
+            DownloadSvc["VideoDownloadService & Extractor<br>- NewPipeExtractor v0.27.1 + MediaMuxer<br>- Tải Range-chunked & lưu Downloads/LiteTube"]
+            CommunityClients["SponsorBlockClient & ReturnDislikeClient<br>- HTTP Native vượt CSP connect-src<br>- Tiền tố SHA-256 K-Anonymity & Cache LRU"]
+            CacheMgr["WebResourceCacheManager<br>- Bộ nhớ đệm tài nguyên tĩnh (JS/CSS/Font)"]
+            AdEngine["AdBlockEngine (Singleton)<br>- Nạp blocked_domains.txt<br>- Khớp URL O(k)"]
             Settings["AppSettings<br>- Quản lý SharedPreferences<br>- Đồng bộ cấu hình xuống Web Engine"]
         end
     end

@@ -130,3 +130,40 @@ sequenceDiagram
         Network-->>CacheMgr: Tải hoàn tất -> Lưu vào Disk Cache cho các lần sau
     end
 ```
+
+---
+
+## 5. Luồng 5: SponsorBlock, Return YouTube Dislike & Tải Video Xuống
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as Người Dùng
+    participant Web as WebView Scriptlets<br>(sponsorblock / return_dislike / download_button)
+    participant Bridge as WebBridge (AndroidBridge)
+    participant Main as MainActivity
+    participant Clients as SponsorBlockClient / ReturnDislikeClient
+    participant DL as DownloadBottomSheet + VideoStreamExtractor
+    participant Svc as VideoDownloadService + MediaMuxer
+
+    rect rgb(28, 38, 28)
+    note right of Web: SponsorBlock & Return YouTube Dislike (vượt CSP bằng Native HTTP)
+    Web->>Bridge: fetchSponsorSegments(videoId) / fetchDislikeCount(videoId)
+    Bridge->>Main: onFetchSponsorSegments / onFetchDislikeCount
+    Main->>Clients: Gọi API ngoài luồng UI (SHA-256 4-char prefix cho SponsorBlock)
+    Clients-->>Main: Kết quả JSON (có cache LRU)
+    Main-->>Web: evaluateJavascript(__liteTubeSponsor.onSegments / __liteTubeRyd.onVotes)
+    end
+
+    rect rgb(38, 28, 28)
+    note right of User: Tải Video & Âm Thanh Xuống
+    User->>Web: Chạm nút "Tải xuống" (hoặc nút Download mặc định)
+    Web->>Bridge: requestDownload(videoId, title, channel)
+    Bridge->>Main: onRequestDownload(...)
+    Main->>DL: Mở DownloadBottomSheet & gọi NewPipeExtractor trích xuất luồng
+    User->>DL: Chọn chất lượng (MP4 1080p/720p/360p, WebM, hoặc M4A)
+    DL->>Svc: VideoDownloadService.enqueue(title, option)
+    Svc->>Svc: Tải Range-chunked -> MediaMuxer ghép video+audio (nếu adaptive)
+    Svc->>User: Lưu Downloads/LiteTube (MediaStore) & hiện thông báo hoàn tất
+    end
+```

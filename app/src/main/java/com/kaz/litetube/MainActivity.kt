@@ -14,23 +14,30 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.kaz.litetube.databinding.ActivityMainBinding
+import com.kaz.litetube.download.DownloadOption
+import com.kaz.litetube.download.VideoDownloadService
 import com.kaz.litetube.network.AdBlockEngine
 import com.kaz.litetube.network.AppWebViewClient
+import com.kaz.litetube.network.ReturnDislikeClient
+import com.kaz.litetube.network.SponsorBlockClient
 import com.kaz.litetube.network.UrlUtils
 import com.kaz.litetube.network.WebAssetRepository
 import com.kaz.litetube.network.WebResourceCacheManager
 import com.kaz.litetube.playback.PlaybackCoordinator
 import com.kaz.litetube.playback.WebBridge
 import com.kaz.litetube.settings.AppSettings
+import com.kaz.litetube.ui.DownloadBottomSheet
 import com.kaz.litetube.ui.FullscreenController
 import com.kaz.litetube.ui.PipController
 import com.kaz.litetube.ui.PlayerSheetController
 import com.kaz.litetube.ui.SettingsBottomSheet
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity(), WebBridge.Listener {
 
@@ -38,6 +45,7 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
         private const val HOME_URL = "https://m.youtube.com"
         private const val BRIDGE_NAME = "AndroidBridge"
         private const val REQ_POST_NOTIFICATIONS = 101
+        private const val REQ_WRITE_EXTERNAL_STORAGE = 102
     }
 
     private lateinit var binding: ActivityMainBinding
@@ -52,6 +60,7 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
     private lateinit var pipController: PipController
 
     private var browseHomeLoaded = false
+    private var pendingDownload: Pair<String, DownloadOption>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -309,17 +318,141 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
 
     override fun onOpenSettings() {
         runOnUiThread {
+            val activeState = playbackCoordinator.state
+            val downloadCallback: (() -> Unit)? = if (activeState.videoId.isNotBlank()) {
+                {
+                    onRequestDownload(
+                        videoId = activeState.videoId,
+                        title = activeState.title,
+                        channel = activeState.channel
+                    )
+                }
+            } else {
+                null
+            }
+
             SettingsBottomSheet.show(
                 activity = this,
                 onSettingsChanged = { syncAllSettingsToWeb() },
                 onClearWebViewsCache = {
                     binding.webView.clearCache(true)
                     binding.playerWebView.clearCache(true)
+                    SponsorBlockClient.clearCache()
+                    ReturnDislikeClient.clearCache()
                 },
                 onReloadActiveWebView = {
                     if (playerSheet.isVisible) binding.playerWebView.reload() else binding.webView.reload()
+                },
+                onDownloadCurrentVideo = downloadCallback
+            )
+        }
+    }
+
+    override fun onFetchSponsorSegments(fromPlayer: Boolean, videoId: String) {
+        if (!AppSettings.isSponsorBlockEnabled(applicationContext)) return
+        val cleanId = videoId.trim()
+        if (!SponsorBlockClient.isValidVideoId(cleanId)) return
+
+        SponsorBlockClient.fetchSegmentsAsync(cleanId) { segments ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val targetWebView = if (fromPlayer) binding.playerWebView else binding.webView
+                val quotedId = JSONObject.quote(cleanId)
+                val payloadJson = SponsorBlockClient.toJsonString(segments)
+                targetWebView.evaluateJavascript(
+                    "if(window.__liteTubeSponsor)window.__liteTubeSponsor.onSegments($quotedId,$payloadJson);",
+                    null
+                )
+            }
+        }
+    }
+
+    override fun onFetchDislikeCount(fromPlayer: Boolean, videoId: String) {
+        if (!AppSettings.isReturnDislikeEnabled(applicationContext)) return
+        val cleanId = videoId.trim()
+        if (!ReturnDislikeClient.isValidVideoId(cleanId)) return
+
+        ReturnDislikeClient.fetchVotesAsync(cleanId) { stats ->
+            if (stats == null) return@fetchVotesAsync
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val targetWebView = if (fromPlayer) binding.playerWebView else binding.webView
+                val quotedId = JSONObject.quote(cleanId)
+                val payloadJson = ReturnDislikeClient.toJsonString(stats)
+                targetWebView.evaluateJavascript(
+                    "if(window.__liteTubeRyd)window.__liteTubeRyd.onVotes($quotedId,$payloadJson);",
+                    null
+                )
+            }
+        }
+    }
+
+    override fun onRequestDownload(videoId: String, title: String, channel: String) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            val activeState = playbackCoordinator.state
+            val resolvedId = videoId.trim().ifBlank {
+                activeState.videoId.ifBlank {
+                    val activeUrl = if (playerSheet.isVisible) binding.playerWebView.url else binding.webView.url
+                    UrlUtils.extractVideoId(activeUrl)
+                }
+            }
+            if (resolvedId.isBlank()) return@runOnUiThread
+
+            val resolvedTitle = title.trim().ifBlank { activeState.title }
+            val resolvedChannel = channel.trim().ifBlank { activeState.channel }
+
+            DownloadBottomSheet.show(
+                activity = this,
+                videoId = resolvedId,
+                initialTitle = resolvedTitle,
+                initialChannel = resolvedChannel,
+                onSelectDownload = { selectedTitle, option ->
+                    startVideoDownload(selectedTitle, option)
                 }
             )
+        }
+    }
+
+    private fun startVideoDownload(title: String, option: DownloadOption) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingDownload = title to option
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                REQ_WRITE_EXTERNAL_STORAGE
+            )
+            return
+        }
+
+        VideoDownloadService.enqueue(this, title, option)
+        DownloadBottomSheet.showStartedToast(this, title, option)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_WRITE_EXTERNAL_STORAGE) {
+            val pending = pendingDownload
+            pendingDownload = null
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                if (pending != null) {
+                    VideoDownloadService.enqueue(this, pending.first, pending.second)
+                    DownloadBottomSheet.showStartedToast(this, pending.first, pending.second)
+                }
+            } else {
+                Toast.makeText(
+                    this,
+                    getString(R.string.download_storage_permission_required),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 

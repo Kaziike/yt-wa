@@ -14,6 +14,8 @@ object AppSettings {
     private const val PREFS_NAME = "youtube_lite_prefs"
 
     private const val KEY_ADBLOCK = "adblock_enabled"
+    private const val KEY_SPONSORBLOCK = "sponsorblock_enabled"
+    private const val KEY_RETURN_DISLIKE = "return_dislike_enabled"
     private const val KEY_BACKGROUND_PLAY = "background_play_enabled"
     private const val KEY_AUTO_PIP = "auto_pip_enabled"
     private const val KEY_PRELOAD_CACHE = "preload_cache_enabled"
@@ -29,6 +31,20 @@ object AppSettings {
 
     fun setAdBlockEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_ADBLOCK, enabled).apply()
+    }
+
+    fun isSponsorBlockEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_SPONSORBLOCK, true)
+
+    fun setSponsorBlockEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_SPONSORBLOCK, enabled).apply()
+    }
+
+    fun isReturnDislikeEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_RETURN_DISLIKE, true)
+
+    fun setReturnDislikeEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_RETURN_DISLIKE, enabled).apply()
     }
 
     fun isBackgroundPlayEnabled(context: Context): Boolean =
@@ -55,6 +71,8 @@ object AppSettings {
     fun toJson(context: Context): String {
         return JSONObject().apply {
             put("adblock", isAdBlockEnabled(context))
+            put("sponsorBlock", isSponsorBlockEnabled(context))
+            put("returnDislike", isReturnDislikeEnabled(context))
             put("backgroundPlay", isBackgroundPlayEnabled(context))
             put("autoPip", isAutoPipEnabled(context))
             put("preloadCache", isPreloadCacheEnabled(context))

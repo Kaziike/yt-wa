@@ -1,5 +1,6 @@
 package com.kaz.litetube.ui
 
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.kaz.litetube.R
@@ -14,7 +15,8 @@ object SettingsBottomSheet {
         activity: AppCompatActivity,
         onSettingsChanged: () -> Unit,
         onClearWebViewsCache: () -> Unit,
-        onReloadActiveWebView: () -> Unit
+        onReloadActiveWebView: () -> Unit,
+        onDownloadCurrentVideo: (() -> Unit)? = null
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
 
@@ -23,6 +25,8 @@ object SettingsBottomSheet {
         dialog.setContentView(binding.root)
 
         binding.switchAdBlock.isChecked = AppSettings.isAdBlockEnabled(activity)
+        binding.switchSponsorBlock.isChecked = AppSettings.isSponsorBlockEnabled(activity)
+        binding.switchReturnDislike.isChecked = AppSettings.isReturnDislikeEnabled(activity)
         binding.switchBackgroundPlay.isChecked = AppSettings.isBackgroundPlayEnabled(activity)
         binding.switchAutoPip.isChecked = AppSettings.isAutoPipEnabled(activity)
         binding.switchPreloadCache.isChecked = AppSettings.isPreloadCacheEnabled(activity)
@@ -40,6 +44,16 @@ object SettingsBottomSheet {
         binding.switchAdBlock.setOnCheckedChangeListener { _, isChecked ->
             AppSettings.setAdBlockEnabled(activity, isChecked)
             AdBlockEngine.isEnabled = isChecked
+            onSettingsChanged()
+        }
+
+        binding.switchSponsorBlock.setOnCheckedChangeListener { _, isChecked ->
+            AppSettings.setSponsorBlockEnabled(activity, isChecked)
+            onSettingsChanged()
+        }
+
+        binding.switchReturnDislike.setOnCheckedChangeListener { _, isChecked ->
+            AppSettings.setReturnDislikeEnabled(activity, isChecked)
             onSettingsChanged()
         }
 
@@ -73,6 +87,16 @@ object SettingsBottomSheet {
         binding.btnReloadInSettings.setOnClickListener {
             dialog.dismiss()
             onReloadActiveWebView()
+        }
+
+        if (onDownloadCurrentVideo != null) {
+            binding.btnDownloadCurrentVideo.visibility = View.VISIBLE
+            binding.btnDownloadCurrentVideo.setOnClickListener {
+                dialog.dismiss()
+                onDownloadCurrentVideo()
+            }
+        } else {
+            binding.btnDownloadCurrentVideo.visibility = View.GONE
         }
 
         binding.btnCloseSettings.setOnClickListener { dialog.dismiss() }

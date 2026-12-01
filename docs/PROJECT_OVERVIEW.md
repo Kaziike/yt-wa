@@ -47,7 +47,10 @@ Dự án được tinh gọn tối đa, chỉ phụ thuộc vào các thư việ
 | `androidx.swiperefreshlayout:swiperefreshlayout` | `1.1.0` | Cung cấp cử chỉ kéo từ trên xuống để làm mới trang (Swipe-to-Refresh). |
 | `androidx.media:media` | `1.7.0` | Quản lý `MediaSessionCompat` và notification điều khiển media hệ thống (`NotificationCompat.MediaStyle`). |
 | `androidx.webkit:webkit` | `1.10.0` | **Thành phần cốt lõi:** Cho phép sử dụng `WebViewCompat.addDocumentStartJavaScript` kèm `ScriptHandler` để tiêm Scriptlet an toàn theo đúng origin tại `DOCUMENT_START`. |
-| `junit:junit` *(test)* | `4.13.2` | Kiểm thử đơn vị tự động cho `AdBlockEngine`, `UrlUtils` và `WebResourceCacheManager`. |
+| `com.github.TeamNewPipe:NewPipeExtractor` | `v0.27.1` | Trích xuất luồng video/âm thanh YouTube trực tiếp phục vụ chức năng tải video xuống (tải từ JitPack). |
+| `com.android.tools:desugar_jdk_libs_nio` *(desugaring)* | `2.1.5` | Core library desugaring hỗ trợ API Java 17/NIO của `NewPipeExtractor` trên Android 8.0+ (`minSdk 26`). |
+| `junit:junit` *(test)* | `4.13.2` | Kiểm thử đơn vị tự động cho `AdBlockEngine`, `UrlUtils`, `WebResourceCacheManager`, `SponsorBlockClient`, `ReturnDislikeClient` và `DownloadFormatUtils`. |
+| `org.json:json` *(test)* | `20240303` | Cung cấp hiện thực `org.json` chuẩn khi chạy Unit Test JVM cục bộ. |
 
 ---
 
