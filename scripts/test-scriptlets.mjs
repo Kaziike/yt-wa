@@ -926,4 +926,279 @@ await test('download_button uses zero non-passive touchstart and never observes 
     assert.equal(downloads[0].videoId, 'dlTestVid11');
 });
 
+// 12. Watch action bar (Compactify Vietnamese + wrappers): icon-only Download strictly between Share and Gemini
+await test('download_button places frameless icon-only button strictly between Share and Gemini (Vietnamese + wrappers)', () => {
+    const downloads = [];
+    const env = createEnv({
+        href: 'https://m.youtube.com/watch?v=compactVi11',
+        search: '?v=compactVi11',
+        webMessageListener: {
+            postMessage: (m) => {
+                const msg = JSON.parse(m);
+                if (msg.type === 'requestDownload') downloads.push(msg);
+            }
+        }
+    });
+
+    const host = env.doc.createElement('yt-compactify-video-action-bar-view-model');
+    host.className = 'ytCompactifyVideoActionBarViewModelHost';
+
+    const channelBar = env.doc.createElement('div');
+    channelBar.className = 'ytCompactifyVideoActionBarViewModelChannelBarContainer';
+    const subBtn = env.doc.createElement('button');
+    subBtn.setAttribute('aria-label', 'Đăng ký');
+    channelBar.appendChild(subBtn);
+    host.appendChild(channelBar);
+
+    const bar = env.doc.createElement('div');
+    bar.className = 'ytCompactifyVideoActionBarViewModelActionButtons';
+
+    const likeSeg = env.doc.createElement('segmented-like-dislike-button-view-model');
+    const likeModel = env.doc.createElement('like-button-view-model');
+    const likeBtn = env.doc.createElement('button');
+    likeBtn.setAttribute('aria-label', 'Thích');
+    likeModel.appendChild(likeBtn);
+    const dislikeModel = env.doc.createElement('dislike-button-view-model');
+    const dislikeBtn = env.doc.createElement('button');
+    dislikeBtn.setAttribute('aria-label', 'Không thích');
+    dislikeModel.appendChild(dislikeBtn);
+    likeSeg.appendChild(likeModel);
+    likeSeg.appendChild(dislikeModel);
+
+    const shareWrap = env.doc.createElement('button-view-model');
+    const shareBtn = env.doc.createElement('button');
+    shareBtn.setAttribute('aria-label', 'Chia sẻ');
+    shareWrap.appendChild(shareBtn);
+
+    const geminiWrap = env.doc.createElement('yt-button-view-model');
+    const geminiBtn = env.doc.createElement('button');
+    geminiBtn.setAttribute('aria-label', 'Hỏi');
+    geminiWrap.appendChild(geminiBtn);
+
+    const moreWrap = env.doc.createElement('button-view-model');
+    const moreBtn = env.doc.createElement('button');
+    moreBtn.setAttribute('aria-label', 'Thao tác khác');
+    moreWrap.appendChild(moreBtn);
+
+    bar.appendChild(likeSeg);
+    bar.appendChild(shareWrap);
+    bar.appendChild(geminiWrap);
+    bar.appendChild(moreWrap);
+    host.appendChild(bar);
+    env.body.appendChild(host);
+
+    env.runBundle(false);
+
+    const dlBtn = env.doc.getElementById('__lt_watch_download_btn');
+    assert.ok(dlBtn, 'watch download button must be mounted');
+    assert.equal(dlBtn.parentNode, bar, 'download button must be a direct child of compact action bar');
+    assert.deepEqual(
+        bar.children,
+        [likeSeg, shareWrap, dlBtn, geminiWrap, moreWrap],
+        'download button must sit strictly between Share and Gemini'
+    );
+    assert.equal(dlBtn.textContent, '', 'download button must be icon-only (no text label)');
+    assert.ok(dlBtn.querySelector('svg'), 'download button must render an SVG icon');
+    assert.ok(dlBtn.style.cssText.includes('background:transparent'), 'compact button must be frameless/transparent');
+
+    // Clicking triggers requestDownload ONCE and does NOT arm overflow MutationObserver
+    const obsBefore = env.observers.length;
+    dlBtn.dispatchEvent(new MockEvent('pointerdown', { bubbles: true }));
+    dlBtn.click();
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0].videoId, 'compactVi11');
+    assert.equal(env.observers.length, obsBefore, 'clicking download button must not arm overflow observer');
+
+    // Idempotency across re-mount & SPA nav
+    env.win.__liteTubeDownloadBtn.ensureMounted();
+    env.win.dispatchEvent(new MockEvent('yt-navigate-finish'));
+    assert.equal(bar.querySelectorAll('#__lt_watch_download_btn').length, 1, 'must never duplicate watch download button');
+    assert.deepEqual(bar.children, [likeSeg, shareWrap, dlBtn, geminiWrap, moreWrap]);
+});
+
+// 13. English labels inside nested wrapper + late Gemini hydration re-positioning
+await test('download_button handles English Share/Ask in nested group and re-positions after late Gemini hydration', () => {
+    const env = createEnv({ href: 'https://m.youtube.com/watch?v=compactEn11', search: '?v=compactEn11' });
+    const bar = env.doc.createElement('div');
+    bar.className = 'ytCompactifyVideoActionBarViewModelActionButtons';
+
+    const likeSeg = env.doc.createElement('segmented-like-dislike-button-view-model');
+    const likeBtn = env.doc.createElement('button');
+    likeBtn.setAttribute('aria-label', 'Like');
+    likeSeg.appendChild(likeBtn);
+
+    const group = env.doc.createElement('div');
+    const shareWrap = env.doc.createElement('yt-button-view-model');
+    const shareBtn = env.doc.createElement('button');
+    shareBtn.setAttribute('aria-label', 'Share');
+    shareWrap.appendChild(shareBtn);
+
+    const moreWrap = env.doc.createElement('yt-button-view-model');
+    const moreBtn = env.doc.createElement('button');
+    moreBtn.setAttribute('aria-label', 'More actions');
+    moreWrap.appendChild(moreBtn);
+
+    group.appendChild(shareWrap);
+    group.appendChild(moreWrap);
+    bar.appendChild(likeSeg);
+    bar.appendChild(group);
+    env.body.appendChild(bar);
+
+    env.runBundle(false);
+
+    // Initially no Gemini -> right after Share, before More
+    const dlBtn = env.doc.getElementById('__lt_watch_download_btn');
+    assert.ok(dlBtn);
+    assert.deepEqual(group.children, [shareWrap, dlBtn, moreWrap], 'without Gemini: placed right after Share, before More');
+
+    // Re-running ensureMounted before Gemini arrives MUST hit alreadyInPlace (zero redundant insertBefore/style rewrite)
+    let insertCalls = 0;
+    const origInsertBefore = group.insertBefore.bind(group);
+    group.insertBefore = (c, ref) => { insertCalls++; return origInsertBefore(c, ref); };
+    dlBtn.style.cssText = 'sentinel:unchanged;';
+    env.win.__liteTubeDownloadBtn.ensureMounted();
+    assert.equal(insertCalls, 0, 'alreadyInPlace must skip redundant DOM move when Gemini is absent');
+    assert.equal(dlBtn.style.cssText, 'sentinel:unchanged;', 'alreadyInPlace must skip redundant style rewrite');
+    group.insertBefore = origInsertBefore;
+
+    // Simulate late Gemini/Ask hydration inserted before Download ([Share, Ask, Download, More])
+    const askWrap = env.doc.createElement('yt-button-view-model');
+    const askBtn = env.doc.createElement('button');
+    askBtn.setAttribute('aria-label', 'Ask');
+    askWrap.appendChild(askBtn);
+    group.insertBefore(askWrap, dlBtn);
+    assert.deepEqual(group.children, [shareWrap, askWrap, dlBtn, moreWrap]);
+
+    // Re-run mount -> must move existing button strictly between Share and Ask with zero duplicates
+    env.win.__liteTubeDownloadBtn.ensureMounted();
+    assert.equal(group.querySelectorAll('#__lt_watch_download_btn').length, 1);
+    assert.deepEqual(group.children, [shareWrap, dlBtn, askWrap, moreWrap], 'must re-position strictly between Share and Ask');
+});
+
+// 14. Classic ytm-slim-video-action-bar-renderer layout
+await test('download_button mounts cleanly in classic ytm-slim-video-action-bar-renderer layout', () => {
+    const downloads = [];
+    const env = createEnv({
+        href: 'https://m.youtube.com/watch?v=classicVid1',
+        search: '?v=classicVid1',
+        webMessageListener: {
+            postMessage: (m) => {
+                const msg = JSON.parse(m);
+                if (msg.type === 'requestDownload') downloads.push(msg);
+            }
+        }
+    });
+
+    const slimBar = env.doc.createElement('ytm-slim-video-action-bar-renderer');
+    const actions = env.doc.createElement('div');
+    actions.className = 'slim-video-action-bar-actions';
+
+    const likeWrap = env.doc.createElement('ytm-segmented-like-dislike-button-renderer');
+    const likeBtn = env.doc.createElement('button');
+    likeBtn.setAttribute('aria-label', 'Like');
+    likeWrap.appendChild(likeBtn);
+
+    const shareWrap = env.doc.createElement('ytm-button-renderer');
+    const shareBtn = env.doc.createElement('button');
+    shareBtn.setAttribute('aria-label', 'Share');
+    shareWrap.appendChild(shareBtn);
+
+    const saveWrap = env.doc.createElement('ytm-button-renderer');
+    const saveBtn = env.doc.createElement('button');
+    saveBtn.setAttribute('aria-label', 'Save');
+    saveWrap.appendChild(saveBtn);
+
+    actions.appendChild(likeWrap);
+    actions.appendChild(shareWrap);
+    actions.appendChild(saveWrap);
+    slimBar.appendChild(actions);
+    env.body.appendChild(slimBar);
+
+    env.runBundle(false);
+
+    const dlBtn = env.doc.getElementById('__lt_watch_download_btn');
+    assert.ok(dlBtn, 'classic bar download button must mount');
+    assert.deepEqual(actions.children, [likeWrap, shareWrap, dlBtn, saveWrap], 'classic bar places Download right after Share');
+
+    dlBtn.click();
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0].videoId, 'classicVid1');
+});
+
+// 15. Unknown locale positional fallback in compact bar ([Like, Share, Gemini, More])
+await test('download_button falls back positionally between Share and Gemini for unrecognized locales', () => {
+    const env = createEnv({ href: 'https://m.youtube.com/watch?v=localeVid11', search: '?v=localeVid11' });
+    const bar = env.doc.createElement('div');
+    bar.className = 'ytCompactifyVideoActionBarViewModelActionButtons';
+
+    const likeSeg = env.doc.createElement('segmented-like-dislike-button-view-model');
+    likeSeg.appendChild(env.doc.createElement('button'));
+
+    const btn0Wrap = env.doc.createElement('button-view-model');
+    const btn0 = env.doc.createElement('button');
+    btn0.setAttribute('aria-label', '共有'); // Japanese Share
+    btn0Wrap.appendChild(btn0);
+
+    const btn1Wrap = env.doc.createElement('button-view-model');
+    const btn1 = env.doc.createElement('button');
+    btn1.setAttribute('aria-label', '質問'); // Japanese Ask
+    btn1Wrap.appendChild(btn1);
+
+    const btn2Wrap = env.doc.createElement('button-view-model');
+    const btn2 = env.doc.createElement('button');
+    btn2.setAttribute('aria-label', 'その他'); // Japanese More
+    btn2Wrap.appendChild(btn2);
+
+    bar.appendChild(likeSeg);
+    bar.appendChild(btn0Wrap);
+    bar.appendChild(btn1Wrap);
+    bar.appendChild(btn2Wrap);
+    env.body.appendChild(bar);
+
+    env.runBundle(false);
+
+    const dlBtn = env.doc.getElementById('__lt_watch_download_btn');
+    assert.ok(dlBtn);
+    assert.deepEqual(bar.children, [likeSeg, btn0Wrap, dlBtn, btn1Wrap, btn2Wrap]);
+});
+
+// 16. Tier 2 narrow-wrapper guard: Like/Dislike isolated in own div inside compact host
+await test('download_button Tier 2 host fallback does not trap inside narrow Like/Dislike wrapper', () => {
+    const env = createEnv({ href: 'https://m.youtube.com/watch?v=narrowWrap1', search: '?v=narrowWrap1' });
+    const host = env.doc.createElement('yt-compactify-video-action-bar-view-model');
+
+    const likeWrapper = env.doc.createElement('div');
+    const likeSeg = env.doc.createElement('segmented-like-dislike-button-view-model');
+    const likeBtn = env.doc.createElement('button');
+    likeBtn.setAttribute('aria-label', 'Like');
+    const dislikeBtn = env.doc.createElement('button');
+    dislikeBtn.setAttribute('aria-label', 'Dislike');
+    likeSeg.appendChild(likeBtn);
+    likeSeg.appendChild(dislikeBtn);
+    likeWrapper.appendChild(likeSeg);
+
+    const actionsGroup = env.doc.createElement('div');
+    const shareWrap = env.doc.createElement('button-view-model');
+    const shareBtn = env.doc.createElement('button');
+    shareBtn.setAttribute('aria-label', 'Chia sẻ');
+    shareWrap.appendChild(shareBtn);
+
+    const geminiWrap = env.doc.createElement('button-view-model');
+    const geminiBtn = env.doc.createElement('button');
+    geminiBtn.setAttribute('aria-label', 'Hỏi');
+    geminiWrap.appendChild(geminiBtn);
+
+    actionsGroup.appendChild(shareWrap);
+    actionsGroup.appendChild(geminiWrap);
+    host.appendChild(likeWrapper);
+    host.appendChild(actionsGroup);
+    env.body.appendChild(host);
+
+    env.runBundle(false);
+
+    const dlBtn = env.doc.getElementById('__lt_watch_download_btn');
+    assert.ok(dlBtn, 'download button must mount in host actions group');
+    assert.deepEqual(actionsGroup.children, [shareWrap, dlBtn, geminiWrap], 'must not be trapped in likeWrapper');
+});
+
 console.log(`\nALL ${passed} SCRIPTLET & CSS TESTS PASSED!`);
