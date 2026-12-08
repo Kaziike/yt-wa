@@ -41,19 +41,83 @@ class PipController(
         private const val REQ_NEXT = 1004
     }
 
+    private data class PipParamsSnapshot(
+        val aspectRatio: Rational,
+        val isPlaying: Boolean,
+        val autoEnterEnabled: Boolean
+    )
+
     private val pipAuthToken: String = UUID.randomUUID().toString()
     private var receiverRegistered = false
     private var wasInPipMode = false
     private var isInPipLayout = false
     private var hidingPipToAudioAtMs = 0L
+    private var lastAppliedParamsSnapshot: PipParamsSnapshot? = null
+
+    private val maxPipActions: Int by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            activity.maxNumPictureInPictureActions
+        } else {
+            0
+        }
+    }
+
+    private val headphonesAction: RemoteAction by lazy {
+        buildProtectedAction(
+            actionName = ACTION_PIP_HEADPHONES,
+            requestCode = REQ_HEADPHONES,
+            iconRes = R.drawable.ic_pip_headphones,
+            title = "Nghe nền",
+            description = "Ẩn cửa sổ nổi, giữ âm thanh nền"
+        )
+    }
+
+    private val playAction: RemoteAction by lazy {
+        buildProtectedAction(
+            actionName = ACTION_PIP_PLAY,
+            requestCode = REQ_PLAY,
+            iconRes = android.R.drawable.ic_media_play,
+            title = "Phát",
+            description = "Phát"
+        )
+    }
+
+    private val pauseAction: RemoteAction by lazy {
+        buildProtectedAction(
+            actionName = ACTION_PIP_PAUSE,
+            requestCode = REQ_PAUSE,
+            iconRes = android.R.drawable.ic_media_pause,
+            title = "Tạm dừng",
+            description = "Tạm dừng"
+        )
+    }
+
+    private val nextAction: RemoteAction by lazy {
+        buildProtectedAction(
+            actionName = ACTION_PIP_NEXT,
+            requestCode = REQ_NEXT,
+            iconRes = android.R.drawable.ic_media_next,
+            title = "Tiếp theo",
+            description = "Phát video tiếp theo"
+        )
+    }
 
     val isSwitchingToAudioOnly: Boolean
         get() = hidingPipToAudioAtMs > 0L && (SystemClock.elapsedRealtime() - hidingPipToAudioAtMs) < 6000L
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.getStringExtra(EXTRA_PIP_TOKEN) != pipAuthToken) return
-            when (intent.action) {
+            val action = try {
+                if (intent == null) return
+                intent.setExtrasClassLoader(activity.classLoader)
+                if (intent.getStringExtra(EXTRA_PIP_TOKEN) != pipAuthToken) return
+                intent.action
+            } catch (e: Exception) {
+                Log.w(TAG, "Ignored malformed PiP broadcast: ${e.message}")
+                return
+            }
+
+            when (action) {
                 ACTION_PIP_HEADPHONES -> handleHeadphonesAction()
                 ACTION_PIP_PLAY -> {
                     playback.play()
@@ -134,59 +198,54 @@ class PipController(
         )
     }
 
-    fun buildParams(): PictureInPictureParams? {
+    private fun currentParamsSnapshot(): PipParamsSnapshot {
+        val isPlaying = playback.state.isPlaying
+        val autoEnter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            (isPlaying || fullscreenController.isFullscreen) &&
+            AppSettings.isAutoPipEnabled(activity)
+        return PipParamsSnapshot(
+            aspectRatio = clampedAspectRatio(),
+            isPlaying = isPlaying,
+            autoEnterEnabled = autoEnter
+        )
+    }
+
+    private fun buildParamsFromSnapshot(snapshot: PipParamsSnapshot): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
         val builder = PictureInPictureParams.Builder()
 
         try {
-            builder.setAspectRatio(clampedAspectRatio())
+            builder.setAspectRatio(snapshot.aspectRatio)
         } catch (_: Exception) {}
 
-        val isPlaying = playback.state.isPlaying
-        val headphonesAction = buildProtectedAction(
-            actionName = ACTION_PIP_HEADPHONES,
-            requestCode = REQ_HEADPHONES,
-            iconRes = R.drawable.ic_pip_headphones,
-            title = "Nghe nền",
-            description = "Ẩn cửa sổ nổi, giữ âm thanh nền"
-        )
-        val playPauseAction = buildProtectedAction(
-            actionName = if (isPlaying) ACTION_PIP_PAUSE else ACTION_PIP_PLAY,
-            requestCode = if (isPlaying) REQ_PAUSE else REQ_PLAY,
-            iconRes = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-            title = if (isPlaying) "Tạm dừng" else "Phát",
-            description = if (isPlaying) "Tạm dừng" else "Phát"
-        )
-        val nextAction = buildProtectedAction(
-            actionName = ACTION_PIP_NEXT,
-            requestCode = REQ_NEXT,
-            iconRes = android.R.drawable.ic_media_next,
-            title = "Tiếp theo",
-            description = "Phát video tiếp theo"
-        )
-
-        val maxActions = activity.maxNumPictureInPictureActions
+        val playPauseAction = if (snapshot.isPlaying) pauseAction else playAction
         val actions = when {
-            maxActions >= 3 -> listOf(headphonesAction, playPauseAction, nextAction)
-            maxActions == 2 -> listOf(headphonesAction, playPauseAction)
+            maxPipActions >= 3 -> listOf(headphonesAction, playPauseAction, nextAction)
+            maxPipActions == 2 -> listOf(headphonesAction, playPauseAction)
             else -> listOf(playPauseAction)
         }
         builder.setActions(actions)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val autoPip = AppSettings.isAutoPipEnabled(activity)
-            builder.setAutoEnterEnabled((isPlaying || fullscreenController.isFullscreen) && autoPip)
+            builder.setAutoEnterEnabled(snapshot.autoEnterEnabled)
             builder.setSeamlessResizeEnabled(false)
         }
         return builder.build()
     }
 
+    fun buildParams(): PictureInPictureParams? =
+        buildParamsFromSnapshot(currentParamsSnapshot())
+
     fun updateParams() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                buildParams()?.let { activity.setPictureInPictureParams(it) }
-            } catch (_: Exception) {}
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (activity.isFinishing || activity.isDestroyed) return
+        val snapshot = currentParamsSnapshot()
+        if (snapshot == lastAppliedParamsSnapshot) return
+        try {
+            val params = buildParamsFromSnapshot(snapshot) ?: return
+            activity.setPictureInPictureParams(params)
+            lastAppliedParamsSnapshot = snapshot
+        } catch (_: Exception) {}
     }
 
     private fun ensurePreparedForPip() {
@@ -207,17 +266,54 @@ class PipController(
         }
     }
 
+    fun onPictureInPictureRequested(): Boolean {
+        val autoPip = AppSettings.isAutoPipEnabled(activity)
+        if (!(playback.state.isPlaying || fullscreenController.isFullscreen) || !autoPip) {
+            return false
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || activity.isInPictureInPictureMode) {
+            return false
+        }
+        ensurePreparedForPip()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lastAppliedParamsSnapshot?.autoEnterEnabled == true) {
+            // Auto-enter is already armed on API 31+; layout is prepared without double-calling enterPictureInPictureMode
+            return false
+        }
+        return try {
+            val params = buildParams() ?: return false
+            activity.enterPictureInPictureMode(params)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "onPictureInPictureRequested failed: ${e.message}")
+            isInPipLayout = false
+            playerSheet.restoreFromPip(
+                restoreMiniIfWasCollapsed = true,
+                isFullscreen = fullscreenController.isFullscreen
+            )
+            false
+        }
+    }
+
     fun onUserLeaveHint() {
         val autoPip = AppSettings.isAutoPipEnabled(activity)
         if ((playback.state.isPlaying || fullscreenController.isFullscreen) && autoPip) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.isInPictureInPictureMode) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // API 31+: setAutoEnterEnabled(true) enters PiP smoothly without double-calling enterPictureInPictureMode;
+                // prepare layout here so the transition snapshot shows clean video instead of miniplayer chrome.
+                if (!activity.isInPictureInPictureMode) {
+                    ensurePreparedForPip()
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.isInPictureInPictureMode) {
                 ensurePreparedForPip()
                 try {
                     buildParams()?.let { activity.enterPictureInPictureMode(it) }
                 } catch (e: Exception) {
                     Log.e(TAG, "enterPictureInPictureMode failed: ${e.message}")
                     isInPipLayout = false
-                    playerSheet.restoreFromPip(restoreMiniIfWasCollapsed = true, isFullscreen = fullscreenController.isFullscreen)
+                    playerSheet.restoreFromPip(
+                        restoreMiniIfWasCollapsed = true,
+                        isFullscreen = fullscreenController.isFullscreen
+                    )
                 }
             }
         }
@@ -285,6 +381,14 @@ class PipController(
                 dismissPipAndStopPlayback()
             }
             return
+        }
+
+        if (isInPipLayout) {
+            isInPipLayout = false
+            playerSheet.restoreFromPip(
+                restoreMiniIfWasCollapsed = true,
+                isFullscreen = fullscreenController.isFullscreen
+            )
         }
 
         playback.onBackgroundEntered(keepAudioAlive = AppSettings.isBackgroundPlayEnabled(activity))

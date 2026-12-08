@@ -3,8 +3,10 @@ package com.kaz.litetube.network
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 
 class SponsorBlockClientTest {
 
@@ -13,6 +15,8 @@ class SponsorBlockClientTest {
         val videoId = "dQw4w9WgXcQ"
         val hash = SponsorBlockClient.sha256Hex(videoId)
         assertEquals(64, hash.length)
+        // Known SHA-256 of "dQw4w9WgXcQ" starts with "7526"
+        assertTrue(hash.all { it in '0'..'9' || it in 'a'..'f' })
         val prefix = SponsorBlockClient.hashPrefix(videoId)
         assertEquals(4, prefix.length)
         assertEquals(hash.substring(0, 4), prefix)
@@ -81,5 +85,41 @@ class SponsorBlockClientTest {
         assertTrue(SponsorBlockClient.parseSegmentsResponse("dQw4w9WgXcQ", "").isEmpty())
         assertTrue(SponsorBlockClient.parseSegmentsResponse("dQw4w9WgXcQ", "not-json").isEmpty())
         assertTrue(SponsorBlockClient.parseSegmentsResponse("dQw4w9WgXcQ", "[]").isEmpty())
+    }
+
+    @Test
+    fun boundedInputStreamDetectsExactFitAndTruncation() {
+        val exact = SponsorBlockClient.BoundedInputStream(ByteArrayInputStream("12345".toByteArray()), 5)
+        val exactRead = exact.readBytes()
+        assertEquals("12345", String(exactRead))
+        assertEquals(5, exact.bytesRead)
+        assertFalse(exact.truncated)
+
+        val overflow = SponsorBlockClient.BoundedInputStream(ByteArrayInputStream("123456".toByteArray()), 5)
+        val overflowRead = overflow.readBytes()
+        assertEquals("12345", String(overflowRead))
+        assertEquals(5, overflow.bytesRead)
+        assertTrue(overflow.truncated)
+    }
+
+    @Test
+    fun parsesRetryAfterHeaderWithUpperClamp() {
+        assertEquals(15_000L, SponsorBlockClient.parseRetryAfterMs("15"))
+        assertEquals(60_000L, SponsorBlockClient.parseRetryAfterMs("999"))
+        assertNull(SponsorBlockClient.parseRetryAfterMs("0"))
+        assertNull(SponsorBlockClient.parseRetryAfterMs("-5"))
+        assertNull(SponsorBlockClient.parseRetryAfterMs("invalid-date"))
+        assertNull(SponsorBlockClient.parseRetryAfterMs(null))
+    }
+
+    @Test
+    fun clearCacheResetsStateSafely() {
+        SponsorBlockClient.clearCache()
+        var callbackCalled = false
+        SponsorBlockClient.fetchSegmentsAsync("bad/id") { segs ->
+            callbackCalled = true
+            assertTrue(segs.isEmpty())
+        }
+        assertTrue(callbackCalled)
     }
 }

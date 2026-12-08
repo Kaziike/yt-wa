@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -23,11 +24,12 @@ class AppWebViewClient(
     companion object {
         private const val TAG = "AppWebViewClient"
         private val EMPTY_BYTES = ByteArray(0)
+        private val EMPTY_JSON_BYTES = "{}".toByteArray(Charsets.UTF_8)
         private val BLOCKED_HEADERS = mapOf(
             "Access-Control-Allow-Origin" to "*",
             "Cache-Control" to "no-store"
         )
-        private val YOUTUBE_SCRIPT_ORIGINS = setOf(
+        val YOUTUBE_SCRIPT_ORIGINS = setOf(
             "https://*.youtube.com",
             "https://youtube.com",
             "https://youtu.be"
@@ -35,17 +37,20 @@ class AppWebViewClient(
     }
 
     private val appContext: Context = context.applicationContext
-    private val scriptHandlers = mutableListOf<ScriptHandler>()
-    private var settingsBootstrapHandler: ScriptHandler? = null
+    private var bundleScriptHandler: ScriptHandler? = null
     private var documentStartInstalled = false
     private var lastSyncedSettingsJson: String? = null
     private var lastSyncedAdBlock: Boolean? = null
 
+    @Volatile
+    var currentPageUrl: String? = null
+
     var onPageFinishedCallback: ((url: String?) -> Unit)? = null
     var onInterceptWatchUrl: ((url: String) -> Boolean)? = null
+    var onRenderProcessGoneCallback: ((WebView, Boolean) -> Unit)? = null
+    var onUrlNavigatedCallback: ((String?) -> Unit)? = null
 
     init {
-        WebResourceCacheManager.init(appContext)
         WebAssetRepository.init(appContext)
     }
 
@@ -57,55 +62,34 @@ class AppWebViewClient(
                 return
             }
 
-            registerSettingsBootstrap(webView)
+            WebAssetRepository.init(appContext)
+            val settingsJson = AppSettings.toJson(appContext)
+            lastSyncedSettingsJson = settingsJson
+            lastSyncedAdBlock = AdBlockEngine.isEnabled
 
-            val scripts = buildList {
-                if (WebAssetRepository.coreBridgeJs.isNotEmpty()) add(WebAssetRepository.coreBridgeJs)
-                if (WebAssetRepository.pipControllerJs.isNotEmpty()) add(WebAssetRepository.pipControllerJs)
-                if (WebAssetRepository.youtubeDefuserJs.isNotEmpty()) add(WebAssetRepository.youtubeDefuserJs)
-                if (WebAssetRepository.browseInterceptorJs.isNotEmpty()) add(WebAssetRepository.browseInterceptorJs)
-                if (WebAssetRepository.sponsorBlockJs.isNotEmpty()) add(WebAssetRepository.sponsorBlockJs)
-                if (WebAssetRepository.returnDislikeJs.isNotEmpty()) add(WebAssetRepository.returnDislikeJs)
-                if (WebAssetRepository.downloadButtonJs.isNotEmpty()) add(WebAssetRepository.downloadButtonJs)
-                if (WebAssetRepository.injectBaseUxCssJs.isNotEmpty()) add(WebAssetRepository.injectBaseUxCssJs)
-                if (WebAssetRepository.injectCosmeticCssJs.isNotEmpty()) add(WebAssetRepository.injectCosmeticCssJs)
-                if (!isBrowseMode && WebAssetRepository.injectPlayerUiCssJs.isNotEmpty()) {
-                    add(WebAssetRepository.injectPlayerUiCssJs)
-                }
-            }
-            for (script in scripts) {
-                scriptHandlers.add(
-                    WebViewCompat.addDocumentStartJavaScript(webView, script, YOUTUBE_SCRIPT_ORIGINS)
+            val bundleJs = WebAssetRepository.buildDocumentStartBundle(isBrowseMode, settingsJson)
+            if (bundleJs.isNotEmpty()) {
+                bundleScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    bundleJs,
+                    YOUTUBE_SCRIPT_ORIGINS
                 )
             }
             documentStartInstalled = true
         } catch (e: Exception) {
             documentStartInstalled = false
-            Log.e(TAG, "Failed to register document-start scripts: ${e.message}")
+            Log.e(TAG, "Failed to register document-start bundle: ${e.message}")
         }
     }
 
     fun updateSettingsBootstrap(webView: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        // Re-register the full ordered list so bootstrap globals always execute BEFORE all scriptlets
-        installDocumentStartScripts(webView)
-    }
-
-    private fun registerSettingsBootstrap(webView: WebView) {
-        try {
-            settingsBootstrapHandler?.remove()
-            val settingsJson = AppSettings.toJson(appContext)
-            lastSyncedSettingsJson = settingsJson
-            lastSyncedAdBlock = AdBlockEngine.isEnabled
-            val bootstrapJs = "window.__liteTubeIsBrowse = $isBrowseMode; window.__liteTubeInitialSettings = $settingsJson;"
-            settingsBootstrapHandler = WebViewCompat.addDocumentStartJavaScript(
-                webView,
-                bootstrapJs,
-                YOUTUBE_SCRIPT_ORIGINS
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to register bootstrap settings: ${e.message}")
+        val settingsJson = AppSettings.toJson(appContext)
+        if (documentStartInstalled && bundleScriptHandler != null && settingsJson == lastSyncedSettingsJson) {
+            return
         }
+        // Single ScriptHandler swap (1 remove + 1 add) keeps bootstrap globals ahead of all scriptlets
+        installDocumentStartScripts(webView)
     }
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -129,6 +113,8 @@ class AppWebViewClient(
             return rawUrl != "about:blank"
         }
 
+        val parsed = UrlUtils.parseHttpUrl(rawUrl) ?: return true
+
         UrlUtils.unwrapYouTubeRedirect(rawUrl)?.let { externalUrl ->
             openExternalBrowser(externalUrl)
             return true
@@ -141,7 +127,6 @@ class AppWebViewClient(
             }
         }
 
-        val parsed = UrlUtils.parseHttpUrl(rawUrl) ?: return true
         if (!UrlUtils.isAllowedInAppHost(parsed.host)) {
             openExternalBrowser(rawUrl)
             return true
@@ -153,11 +138,12 @@ class AppWebViewClient(
     private fun openExternalBrowser(url: String) {
         try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             appContext.startActivity(intent)
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to open external browser for $url: ${e.message}")
+            Log.w(TAG, "Failed to open external browser: ${e.message}")
         }
     }
 
@@ -165,24 +151,44 @@ class AppWebViewClient(
         view: WebView?,
         request: WebResourceRequest?
     ): WebResourceResponse? {
-        val url = request?.url?.toString() ?: return null
+        val uri = request?.url ?: return null
+        val host = uri.host
+        val path = uri.path
 
-        if (url.contains("/recaptcha/", ignoreCase = true) ||
-            url.contains("recaptcha.net", ignoreCase = true) ||
-            url.contains("accounts.google.", ignoreCase = true)
+        if (host != null && (
+                host.equals("recaptcha.net", ignoreCase = true) ||
+                host.endsWith(".recaptcha.net", ignoreCase = true) ||
+                host.startsWith("accounts.google.", ignoreCase = true)
+            )
         ) {
             return super.shouldInterceptRequest(view, request)
         }
 
-        if (AdBlockEngine.isBlocked(url)) {
-            return WebResourceResponse(
-                "text/plain",
-                "UTF-8",
-                200,
-                "OK",
-                BLOCKED_HEADERS,
-                ByteArrayInputStream(EMPTY_BYTES)
-            )
+        if (path != null && path.contains("/recaptcha/", ignoreCase = true)) {
+            return super.shouldInterceptRequest(view, request)
+        }
+
+        if (AdBlockEngine.isBlocked(uri)) {
+            val isLogEvent = path != null && path.contains("/youtubei/v1/log_event", ignoreCase = true)
+            return if (isLogEvent) {
+                WebResourceResponse(
+                    "application/json",
+                    "UTF-8",
+                    200,
+                    "OK",
+                    BLOCKED_HEADERS,
+                    ByteArrayInputStream(EMPTY_JSON_BYTES)
+                )
+            } else {
+                WebResourceResponse(
+                    "text/plain",
+                    "UTF-8",
+                    200,
+                    "OK",
+                    BLOCKED_HEADERS,
+                    ByteArrayInputStream(EMPTY_BYTES)
+                )
+            }
         }
 
         // Delegate static assets to Chromium native cache to preserve HTTP/3, Brotli, and V8 CodeCache
@@ -191,15 +197,21 @@ class AppWebViewClient(
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
+        currentPageUrl = url
         if (!documentStartInstalled) {
-            injectFallbackScripts(view, url)
+            injectFallbackBundleIfMissing(view, url)
         }
     }
 
     override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)
+        if (!url.isNullOrBlank()) {
+            currentPageUrl = url
+        }
+        onUrlNavigatedCallback?.invoke(url)
         if (!documentStartInstalled) {
-            injectFallbackScripts(view, url)
+            injectFallbackBundleIfMissing(view, url)
+            syncRuntimeSettingsAndStyles(view, url, force = false)
         } else {
             syncRuntimeSettingsAndStyles(view, url, force = false)
         }
@@ -209,17 +221,30 @@ class AppWebViewClient(
 
     override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
         super.doUpdateVisitedHistory(view, url, isReload)
+        currentPageUrl = url
+        onUrlNavigatedCallback?.invoke(url)
         if (!documentStartInstalled) {
-            syncRuntimeSettingsAndStyles(view, url, force = true)
-        } else {
-            syncRuntimeSettingsAndStyles(view, url, force = false)
+            injectFallbackBundleIfMissing(view, url)
         }
+        syncRuntimeSettingsAndStyles(view, url, force = false)
         notifySelectSiteIfNeeded(view, url)
     }
 
+    override fun onRenderProcessGone(
+        view: WebView?,
+        detail: RenderProcessGoneDetail?
+    ): Boolean {
+        val didCrash = detail?.didCrash() ?: false
+        Log.w(TAG, "WebView renderer gone (isBrowse=$isBrowseMode, didCrash=$didCrash)")
+        if (view != null) {
+            onRenderProcessGoneCallback?.invoke(view, didCrash)
+        }
+        return true
+    }
+
     private fun notifySelectSiteIfNeeded(view: WebView?, url: String?) {
-        if (!isBrowseMode || view == null || url.isNullOrBlank()) return
-        if (url.contains("select_site", ignoreCase = true)) {
+        if (!isBrowseMode || view == null || !UrlUtils.isYouTubeUrl(url)) return
+        if (url!!.contains("select_site", ignoreCase = true)) {
             view.evaluateJavascript(
                 "if(window.__liteTubeEnsureSelectSite)window.__liteTubeEnsureSelectSite();",
                 null
@@ -233,41 +258,28 @@ class AppWebViewClient(
         force: Boolean = true
     ) {
         webView ?: return
-        val parsed = UrlUtils.parseHttpUrl(currentUrl) ?: return
-        if (!UrlUtils.isYouTubeHost(parsed.host)) return
+        if (!UrlUtils.isYouTubeUrl(currentUrl)) return
 
         val settingsJson = AppSettings.toJson(appContext)
         val adBlockNow = AdBlockEngine.isEnabled
         val settingsChanged = settingsJson != lastSyncedSettingsJson
         val adBlockChanged = adBlockNow != lastSyncedAdBlock
 
-        if (!force && documentStartInstalled && !settingsChanged && !adBlockChanged) {
+        if (!force && !settingsChanged && !adBlockChanged) {
             return
         }
 
         lastSyncedSettingsJson = settingsJson
         lastSyncedAdBlock = adBlockNow
 
-        if (force || settingsChanged || !documentStartInstalled) {
+        if (force || settingsChanged) {
             webView.evaluateJavascript(
                 "if(window.__liteTube)window.__liteTube.applySettings($settingsJson);",
                 null
             )
         }
 
-        if (!documentStartInstalled) {
-            if (WebAssetRepository.injectBaseUxCssJs.isNotEmpty()) {
-                webView.evaluateJavascript(WebAssetRepository.injectBaseUxCssJs, null)
-            }
-            if (!isBrowseMode && WebAssetRepository.injectPlayerUiCssJs.isNotEmpty()) {
-                webView.evaluateJavascript(WebAssetRepository.injectPlayerUiCssJs, null)
-            }
-            if (adBlockNow && WebAssetRepository.injectCosmeticCssJs.isNotEmpty()) {
-                webView.evaluateJavascript(WebAssetRepository.injectCosmeticCssJs, null)
-            } else if (!adBlockNow) {
-                webView.evaluateJavascript(WebAssetRepository.REMOVE_COSMETIC_CSS_JS, null)
-            }
-        } else if (force || adBlockChanged) {
+        if (force || adBlockChanged) {
             if (adBlockNow && WebAssetRepository.injectCosmeticCssJs.isNotEmpty()) {
                 webView.evaluateJavascript(WebAssetRepository.injectCosmeticCssJs, null)
             } else if (!adBlockNow) {
@@ -276,52 +288,32 @@ class AppWebViewClient(
         }
     }
 
-    private fun injectFallbackScripts(webView: WebView?, url: String?) {
+    private fun injectFallbackBundleIfMissing(webView: WebView?, url: String?) {
         webView ?: return
-        val parsed = UrlUtils.parseHttpUrl(url) ?: return
-        if (!UrlUtils.isYouTubeHost(parsed.host)) return
+        if (!UrlUtils.isYouTubeUrl(url)) return
 
         val settingsJson = AppSettings.toJson(appContext)
-        webView.evaluateJavascript(
-            "window.__liteTubeIsBrowse = $isBrowseMode; window.__liteTubeInitialSettings = $settingsJson;",
-            null
-        )
-        if (WebAssetRepository.coreBridgeJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.coreBridgeJs, null)
-        }
-        if (WebAssetRepository.pipControllerJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.pipControllerJs, null)
-        }
-        if (WebAssetRepository.youtubeDefuserJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.youtubeDefuserJs, null)
-        }
-        if (WebAssetRepository.browseInterceptorJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.browseInterceptorJs, null)
-        }
-        if (WebAssetRepository.sponsorBlockJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.sponsorBlockJs, null)
-        }
-        if (WebAssetRepository.returnDislikeJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.returnDislikeJs, null)
-        }
-        if (WebAssetRepository.downloadButtonJs.isNotEmpty()) {
-            webView.evaluateJavascript(WebAssetRepository.downloadButtonJs, null)
-        }
-        syncRuntimeSettingsAndStyles(webView, url, force = true)
+        lastSyncedSettingsJson = settingsJson
+        lastSyncedAdBlock = AdBlockEngine.isEnabled
+        val bundle = WebAssetRepository.buildDocumentStartBundle(isBrowseMode, settingsJson)
+        if (bundle.isEmpty()) return
+
+        // Guarded single-bundle fallback prevents double-injection between onPageStarted and onPageFinished
+        webView.evaluateJavascript("if(!window.__liteTube){$bundle}", null)
     }
 
     private fun clearDocumentStartScripts() {
         try {
-            settingsBootstrapHandler?.remove()
-            settingsBootstrapHandler = null
-            scriptHandlers.forEach { it.remove() }
-            scriptHandlers.clear()
+            bundleScriptHandler?.remove()
+            bundleScriptHandler = null
         } catch (_: Exception) {}
     }
 
     fun release() {
         onPageFinishedCallback = null
         onInterceptWatchUrl = null
+        onRenderProcessGoneCallback = null
+        onUrlNavigatedCallback = null
         clearDocumentStartScripts()
     }
 }

@@ -13,8 +13,16 @@ import com.kaz.litetube.download.DownloadMediaKind
 import com.kaz.litetube.download.DownloadOption
 import com.kaz.litetube.download.ExtractedVideoInfo
 import com.kaz.litetube.download.VideoStreamExtractor
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import java.lang.ref.WeakReference
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.Future
 
 object DownloadBottomSheet {
+
+    private var activeDialogRef: WeakReference<BottomSheetDialog>? = null
 
     fun show(
         activity: AppCompatActivity,
@@ -26,7 +34,17 @@ object DownloadBottomSheet {
         if (activity.isFinishing || activity.isDestroyed) return
         if (videoId.isBlank()) return
 
+        // Prevent duplicate stacked bottom sheets on rapid taps
+        activeDialogRef?.get()?.let { existing ->
+            if (existing.isShowing) {
+                try { existing.dismiss() } catch (_: Exception) {}
+            }
+        }
+
+        val activityRef = WeakReference(activity)
         val dialog = BottomSheetDialog(activity)
+        activeDialogRef = WeakReference(dialog)
+
         val binding = DialogDownloadBinding.inflate(activity.layoutInflater)
         dialog.setContentView(binding.root)
 
@@ -35,8 +53,14 @@ object DownloadBottomSheet {
         binding.tvDownloadVideoMeta.visibility = if (initialChannel.isBlank()) View.GONE else View.VISIBLE
 
         var loadGeneration = 0
+        var activeFuture: Future<*>? = null
 
-        fun renderInfo(info: ExtractedVideoInfo) {
+        fun cancelActiveExtraction() {
+            activeFuture?.cancel(true)
+            activeFuture = null
+        }
+
+        fun renderInfo(hostActivity: AppCompatActivity, info: ExtractedVideoInfo) {
             binding.tvDownloadVideoTitle.text = info.title
             val metaParts = buildList {
                 if (info.channel.isNotBlank()) add(info.channel)
@@ -61,7 +85,7 @@ object DownloadBottomSheet {
                 binding.tvVideoSectionHeader.visibility = View.VISIBLE
                 binding.containerVideoOptions.visibility = View.VISIBLE
                 for (opt in videoOptions) {
-                    addOptionRow(activity, binding.containerVideoOptions, info.title, opt) { selectedTitle, selectedOpt ->
+                    addOptionRow(hostActivity, binding.containerVideoOptions, info.title, opt) { selectedTitle, selectedOpt ->
                         dialog.dismiss()
                         onSelectDownload(selectedTitle, selectedOpt)
                     }
@@ -75,7 +99,7 @@ object DownloadBottomSheet {
                 binding.tvAudioSectionHeader.visibility = View.VISIBLE
                 binding.containerAudioOptions.visibility = View.VISIBLE
                 for (opt in audioOptions) {
-                    addOptionRow(activity, binding.containerAudioOptions, info.title, opt) { selectedTitle, selectedOpt ->
+                    addOptionRow(hostActivity, binding.containerAudioOptions, info.title, opt) { selectedTitle, selectedOpt ->
                         dialog.dismiss()
                         onSelectDownload(selectedTitle, selectedOpt)
                     }
@@ -91,31 +115,27 @@ object DownloadBottomSheet {
         }
 
         fun loadStreams() {
+            cancelActiveExtraction()
             val currentGen = ++loadGeneration
             binding.layoutDownloadLoading.visibility = View.VISIBLE
             binding.layoutDownloadError.visibility = View.GONE
             binding.layoutDownloadOptions.visibility = View.GONE
 
-            VideoStreamExtractor.extractAsync(
+            activeFuture = VideoStreamExtractor.extractAsync(
                 videoId = videoId,
                 fallbackTitle = initialTitle,
                 fallbackChannel = initialChannel
             ) { result ->
-                activity.runOnUiThread {
-                    if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                val host = activityRef.get() ?: return@extractAsync
+                if (host.isFinishing || host.isDestroyed) return@extractAsync
+                host.runOnUiThread {
+                    if (!dialog.isShowing || host.isFinishing || host.isDestroyed) return@runOnUiThread
                     if (currentGen != loadGeneration) return@runOnUiThread
 
                     result.onSuccess { info ->
-                        renderInfo(info)
+                        renderInfo(host, info)
                     }.onFailure { err ->
-                        val msg = when (err) {
-                            is VideoStreamExtractor.LiveStreamNotSupportedException ->
-                                activity.getString(R.string.download_error_live)
-                            is VideoStreamExtractor.NoDownloadableStreamsException ->
-                                activity.getString(R.string.download_error_no_streams)
-                            else ->
-                                activity.getString(R.string.download_error_generic)
-                        }
+                        val msg = resolveErrorMessage(host, err)
                         binding.tvDownloadError.text = msg
                         binding.layoutDownloadLoading.visibility = View.GONE
                         binding.layoutDownloadOptions.visibility = View.GONE
@@ -125,11 +145,35 @@ object DownloadBottomSheet {
             }
         }
 
+        dialog.setOnDismissListener {
+            loadGeneration++
+            cancelActiveExtraction()
+            if (activeDialogRef?.get() === dialog) {
+                activeDialogRef = null
+            }
+        }
+
         binding.btnDownloadRetry.setOnClickListener { loadStreams() }
         binding.btnCloseDownload.setOnClickListener { dialog.dismiss() }
 
         dialog.show()
         loadStreams()
+    }
+
+    private fun resolveErrorMessage(activity: AppCompatActivity, err: Throwable): String {
+        return when {
+            err is VideoStreamExtractor.LiveStreamNotSupportedException ->
+                activity.getString(R.string.download_error_live)
+            err is VideoStreamExtractor.NoDownloadableStreamsException ->
+                activity.getString(R.string.download_error_no_streams)
+            err is ReCaptchaException || err.cause is ReCaptchaException ->
+                activity.getString(R.string.download_error_rate_limited)
+            err is UnknownHostException || err is SocketTimeoutException || err is ConnectException ||
+                err.cause is UnknownHostException || err.cause is SocketTimeoutException || err.cause is ConnectException ->
+                activity.getString(R.string.download_error_network)
+            else ->
+                activity.getString(R.string.download_error_generic)
+        }
     }
 
     private fun addOptionRow(

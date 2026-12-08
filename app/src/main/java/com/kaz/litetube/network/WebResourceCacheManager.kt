@@ -9,11 +9,11 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.InetAddress
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
@@ -62,7 +62,11 @@ object WebResourceCacheManager {
 
     private val inFlightLocks = ConcurrentHashMap<String, Any>()
     private val diskSizeBytes = AtomicLong(-1L)
-    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val ioExecutor: ExecutorService by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "LiteTube-WebCache").apply { isDaemon = true }
+        }
+    }
 
     @Volatile
     private var diskCacheDir: File? = null
@@ -103,12 +107,8 @@ object WebResourceCacheManager {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
-            ensureCacheDir(context)
+            diskCacheDir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
             initialized = true
-            ioExecutor.execute {
-                warmupDns()
-                trimDiskCache()
-            }
         }
     }
 
@@ -117,21 +117,6 @@ object WebResourceCacheManager {
         val dir = diskCacheDir ?: File(app.cacheDir, CACHE_DIR_NAME).also { diskCacheDir = it }
         if (!dir.exists()) dir.mkdirs()
         return dir
-    }
-
-    private fun warmupDns() {
-        val domains = listOf(
-            "m.youtube.com",
-            "i.ytimg.com",
-            "s.ytimg.com",
-            "yt3.ggpht.com",
-            "fonts.gstatic.com"
-        )
-        for (domain in domains) {
-            try {
-                InetAddress.getByName(domain)
-            } catch (_: Exception) {}
-        }
     }
 
     internal fun isCacheableStaticUrl(url: String): Boolean {
@@ -295,7 +280,7 @@ object WebResourceCacheManager {
                 return cached
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to fetch static asset ($url): ${e.message}")
+            Log.w(TAG, "Failed to fetch static asset: ${e.message}")
         } finally {
             try {
                 connection?.disconnect()
@@ -388,6 +373,7 @@ object WebResourceCacheManager {
         }
     }
 
+    @Synchronized
     private fun saveToDisk(key: String, cached: CachedResource) {
         val dir = diskCacheDir ?: return
         try {
@@ -490,15 +476,23 @@ object WebResourceCacheManager {
         }
     }
 
-    fun clearCache(context: Context) {
+    @Synchronized
+    fun clearLegacyDiskCache(context: Context) {
         try {
             memoryCache.evictAll()
-            val dir = ensureCacheDir(context)
-            dir.listFiles()?.forEach { it.deleteRecursively() }
+            val dir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
+            if (dir.exists()) {
+                dir.deleteRecursively()
+            }
             diskSizeBytes.set(0L)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to clear cache: ${e.message}")
+            Log.w(TAG, "Failed to clear legacy disk cache: ${e.message}")
         }
+    }
+
+    @Synchronized
+    fun clearCache(context: Context) {
+        clearLegacyDiskCache(context)
     }
 
     private fun parseContentType(rawContentType: String?, url: String): Pair<String, String?> {

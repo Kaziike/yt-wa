@@ -69,4 +69,28 @@ class AdBlockEngineTest {
         assertFalse(AdBlockEngine.isBlocked("javascript:void(0)"))
         assertFalse(AdBlockEngine.isBlocked(":::invalid-url:::"))
     }
+
+    @Test
+    fun hostAndPathFastPathMatchesCaseInsensitivelyAndRespectsVideoAdStats() {
+        assertFalse(AdBlockEngine.isBlockedHostAndPath("rr3---sn-a5mekn7d.googlevideo.com", "/videoplayback"))
+        assertFalse(AdBlockEngine.isBlockedHostAndPath("i.ytimg.com", "/vi/dQw4w9WgXcQ/mqdefault.jpg"))
+        assertFalse(AdBlockEngine.isBlockedHostAndPath("s.ytimg.com", "/yts/jsbin/player.js"))
+        assertFalse(AdBlockEngine.isBlockedHostAndPath("fonts.gstatic.com", "/s/roboto/v30/font.woff2"))
+
+        // Must still block ad-stats host on googlevideo and uppercase host/path variants
+        assertTrue(AdBlockEngine.isBlockedHostAndPath("video-ad-stats.googlevideo.com", "/videoplayback"))
+        assertTrue(AdBlockEngine.isBlockedHostAndPath("M.YOUTUBE.COM.", "/YouTubeI/v1/Log_Event"))
+        assertTrue(AdBlockEngine.isBlockedHostAndPath("WWW.YOUTUBE.COM", "/PAGEAD/interaction"))
+    }
+
+    @Test
+    fun fastPathStillHonorsExplicitSnapshotOverrides() {
+        val custom = AdBlockEngine.RuleSnapshot(
+            blockedDomains = setOf("i.ytimg.com"),
+            hostPathRules = emptyMap(),
+            globalPathPatterns = emptyList()
+        )
+        AdBlockEngine.setSnapshotForTesting(custom)
+        assertTrue(AdBlockEngine.isBlockedHostAndPath("i.ytimg.com", "/vi/dQw4w9WgXcQ/hq720.jpg"))
+    }
 }

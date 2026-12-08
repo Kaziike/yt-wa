@@ -2,98 +2,112 @@
 
 ## 1. Sơ Đồ Kiến Trúc Tổng Thể
 
-LiteTube được thiết kế theo mô hình lai (Hybrid Native-Web Architecture) kết hợp kiến trúc phòng thủ của trình duyệt **Brave Browser** và mô hình **2 Tầng View Độc Lập (Dual-Layer Native Sliding Sheet)**:
+LiteTube được thiết kế theo mô hình lai (Hybrid Native-Web Architecture) kết hợp **Khởi động nền `LiteTubeApp`**, kiến trúc **2 Tầng View Độc Lập với Lazy Player**, lưới phòng thủ **Brave Shields 3 tầng**, kênh IPC giới hạn origin **`WebMessageListener` (`__ltNative`)**, và **Pipeline tải video Native bảo toàn B-frame PTS**:
 
 ```mermaid
 graph TD
-    subgraph "HỆ ĐIỀU HÀNH ANDROID (OS Level)"
-        SystemUI["Hệ thống Android SystemUI<br>(PiP Window Controls, Notification)"]
+    subgraph OS["HE DIEU HANH ANDROID (API 26-34+)"]
+        SystemUI["Android SystemUI<br>(PiP 3-Button RemoteAction, Notification)"]
         MediaCtl["MediaSession & LockScreen<br>(Bluetooth, Smartwatch, Lockscreen)"]
         PowerMgr["PowerManager<br>(PARTIAL_WAKE_LOCK)"]
-        AudioSubs["Audio Subsystem<br>(AudioTrack / AudioFocus)"]
+        AudioSubs["Chromium Audio Subsystem<br>(Khong goi AudioManager.requestAudioFocus)"]
+        ChromiumCache["Chromium HTTP Disk Cache<br>(Native WebView Cache)"]
     end
 
-    subgraph "TẦNG NATIVE ANDROID (Kotlin)"
-        MainActivity["MainActivity<br>- Điều phối 2 Tầng View<br>- Quản lý MiniPlayer Gestures & Animation<br>- Quản lý PiP & Auto-rotate<br>- Hiển thị BottomSheet Settings"]
-        
-        subgraph "TẦNG 1: BROWSE VIEW (Duyệt nội dung)"
-            SwipeRefresh["SwipeRefreshLayout<br>(Kéo để làm mới)"]
-            BrowseWebView["webView (KeepAliveWebView)<br>- Duyệt Trang chủ, Kênh, Tìm kiếm...<br>- Giữ nguyên vị trí cuộn & feed"]
-            BrowseClient["AppWebViewClient (isBrowseMode=true)<br>- Tiêm browseWatchInterceptorJs<br>- Chặn SPA pushState & click watch"]
+    subgraph NATIVE["TANG NATIVE ANDROID (Kotlin)"]
+        AppClass["LiteTubeApp (Application)<br>- Warmup AppSettings, AdBlockEngine, WebAssetRepository<br>- Don legacy yt_static_cache sau 5s"]
+        MainActivity["MainActivity<br>- Vong doi Activity, Deep Link, onTrimMemory<br>- onRenderProcessGone tu phuc hoi WebView<br>- Dieu phoi 5 Controller chuyen biet"]
+
+        subgraph LAYER1["TANG 1: BROWSE VIEW (Duyet noi dung & Shorts)"]
+            SwipeRefresh["SwipeRefreshLayout"]
+            BrowseWebView["webView (KeepAliveWebView)<br>- Duyet Trang chu, Kenh, Tim kiem, Shorts<br>- Tam dung khi Player EXPANDED, bat lai tai ACTION_DOWN"]
+            BrowseClient["AppWebViewClient (isBrowseMode=true)<br>- 1 Document-Start Bundle + 1 ScriptHandler<br>- WebMessageListener __ltNative + fallback"]
         end
 
-        subgraph "TẦNG 2: PLAYER LAYER (Phát Video & MiniPlayer)"
-            PlayerPanel["playerPanel (FrameLayout)<br>- Trượt đè lên / Thu nhỏ 64dp ở đáy"]
-            PlayerWebView["playerWebView (KeepAliveWebView)<br>- Chuyên dụng phát video & PiP"]
-            MiniPlayerBar["miniPlayerBar (LinearLayout)<br>- Video thu nhỏ 16:9 bên trái<br>- Tiêu đề, Play/Pause, Close bên phải"]
-            PlayerClient["AppWebViewClient (isBrowseMode=false)<br>- Tiêm pip_controller & youtube_defuser"]
+        subgraph LAYER2["TANG 2: PLAYER LAYER (Lazy-Created & Warm-Keep)"]
+            PlayerPanel["playerPanel (DraggablePlayerLayout)<br>- Truot de len / Thu nho 64dp o day"]
+            PlayerWebView["playerWebView (KeepAliveWebView, lazy index 0)<br>- Chuyen video SPA 600ms watchdog<br>- Warm-keep 30s low-mem / 90s thuong sau khi dong"]
+            ProgressBar["playerProgressBar (3dp)"]
+            MiniPlayerBar["miniPlayerBar (64dp)<br>- Video 16:9 ben trai + Tieu de, Play/Pause, Close"]
+            PlayerClient["AppWebViewClient (isBrowseMode=false)<br>- 1 Document-Start Bundle + 1 ScriptHandler<br>- onRenderProcessGone recovery"]
         end
 
-        subgraph "SERVICES & SINGLETONS"
-            MediaSvc["MediaService (Foreground)<br>- Quản lý MediaSessionCompat<br>- NotificationCompat.MediaStyle<br>- Giữ WakeLock tối đa 3 giờ"]
-            DownloadSvc["VideoDownloadService & Extractor<br>- NewPipeExtractor v0.27.1 + MediaMuxer<br>- Tải Range-chunked & lưu Downloads/LiteTube"]
-            CommunityClients["SponsorBlockClient & ReturnDislikeClient<br>- HTTP Native vượt CSP connect-src<br>- Tiền tố SHA-256 K-Anonymity & Cache LRU"]
-            CacheMgr["WebResourceCacheManager<br>- Bộ nhớ đệm tài nguyên tĩnh (JS/CSS/Font)"]
-            AdEngine["AdBlockEngine (Singleton)<br>- Nạp blocked_domains.txt<br>- Khớp URL O(k)"]
-            Settings["AppSettings<br>- Quản lý SharedPreferences<br>- Đồng bộ cấu hình xuống Web Engine"]
+        subgraph CONTROLLERS["CONTROLLERS, SERVICES & CLIENTS"]
+            SheetCtrl["PlayerSheetController & FullscreenController<br>- Sliding Sheet, WindowInsetsControllerCompat"]
+            PipCtrl["PipController<br>- Cache RemoteAction, state-diff, EXTRA_PIP_TOKEN<br>- try/catch chong BadParcelableException"]
+            Coordinator["PlaybackCoordinator & WebBridge<br>- onActivityPaused pre-start FGS, videoId fence<br>- __ltNative JSON dispatcher + legacy guard"]
+            MediaSvc["MediaService (mediaPlayback FGS)<br>- MediaSessionCompat, LruCache RGB_565 artwork<br>- WakeLock 3h, onTaskRemoved, ACTION_NOTIF_DISMISS"]
+            DownloadSvc["VideoDownloadService + Extractor + MediaMuxerHelper<br>- NewPipeExtractor v0.27.1 + MediaCodecList HW rank<br>- 8MB Keep-Alive Range + MuxTimestampNormalizer<br>- noBackupFilesDir/dl_tmp -> Downloads/LiteTube"]
+            CommunityClients["SponsorBlockClient & ReturnDislikeClient<br>- Native HTTP + JsonReader + SHA-256 K-Anonymity<br>- 429 Retry-After backoff & LRU Cache"]
+            AdEngine["AdBlockEngine + UrlUtils + AppSettings<br>- Uri zero-alloc O(k) fast-path<br>- Adaptive Ambient Blur & safe Clear Cache"]
         end
     end
 
-    subgraph "TẦNG WEB SHIELDS (JavaScript & CSS Scriptlets)"
-        DocStart["Document Start Trigger<br>(WebViewCompat)"]
-        WatchInterceptor["browseWatchInterceptorJs<br>- Capture Phase Click Listener<br>- Hook history.pushState/replaceState<br>- Bắn AndroidBridge.openWatchLayer()"]
-        Defuser["youtube_defuser.js<br>- Gọt InnerTube API JSON<br>- SSAI 16x Fast-forward<br>- Chặn auto-pause khi ẩn"]
-        PiPController["pip_controller.js<br>- Cô lập DOM [data-brave-pip-role]<br>- Quản lý play/pause trực tiếp<br>- Micro-Seek Kick khi vào/ra PiP"]
-        CosmeticCSS["cosmetic_rules.css<br>- Ẩn banner quảng cáo, gợi ý app<br>- Nạp qua Base64 + textContent (CSP Safe)"]
-        SelectSite["selectSiteSettingsScriptletJs<br>- Nhét mục Cài đặt vào m.youtube.com/select_site"]
+    subgraph WEB["TANG WEB SHIELDS (1 Bundled Document-Start Script)"]
+        DocStart["WebAssetRepository.buildDocumentStartBundle()<br>- Subframe guard (window === window.top)<br>- CSS nhung bang JSONObject.quote + style.textContent"]
+        CoreBridge["yt_core_bridge.js<br>- core.bridge (__ltNative / AndroidBridge)<br>- navigateWatch, stopAndReleaseMedia, setMiniMode"]
+        Defuser["youtube_defuser.js<br>- Got InnerTube JSON & SSAI 16x<br>- Pause guard chong isTrusted false-positive"]
+        PiPJs["pip_controller.js<br>- Co lap DOM PiP, dismissAndStop, rAF resize"]
+        BrowseJs["browse_interceptor.js<br>- Chan SPA /watch khong cuop click kenh/menu/Shorts"]
+        CommunityJs["sponsorblock.js, return_dislike.js, download_button.js<br>- Null-proto maps, passive pointerdown, khong innerHTML"]
+        FiltersCSS["base_ux.css, cosmetic_rules.css, player_ui.css<br>- Khong :has(), ho tro data-litetube-ambient/mini"]
     end
 
-    %% Tương tác
-    SystemUI <-->|Broadcast: ACTION_PIP_PLAY/PAUSE| MainActivity
-    MediaCtl <-->|MediaSessionCompat Callbacks| MediaSvc
-    MainActivity --> MediaSvc
+    AppClass --> AdEngine
+    AppClass --> DocStart
+    SystemUI <-->|EXTRA_PIP_TOKEN| PipCtrl
+    MediaCtl <-->|MediaSessionCompat| MediaSvc
+    Coordinator <-->|CommandListener| MediaSvc
     MediaSvc --> PowerMgr
 
+    MainActivity --> SheetCtrl
+    MainActivity --> PipCtrl
+    MainActivity --> Coordinator
     BrowseWebView --> BrowseClient
     BrowseClient --> AdEngine
-    BrowseClient --> CacheMgr
-    BrowseClient --> WatchInterceptor
-    WatchInterceptor -->|openWatchLayer(url)| MainActivity
+    BrowseClient --> ChromiumCache
+    BrowseClient --> DocStart
 
     PlayerWebView --> PlayerClient
     PlayerClient --> AdEngine
-    PlayerClient --> CacheMgr
-    PlayerClient --> Defuser
-    PlayerClient --> PiPController
-    PlayerClient --> CosmeticCSS
+    PlayerClient --> ChromiumCache
+    PlayerClient --> DocStart
 
-    MainActivity -->|Điều khiển trượt/bung/thu nhỏ| PlayerPanel
-    MainActivity -->|runPipCommand: enter/exit/play/pause| PiPController
+    DocStart --> CoreBridge
+    DocStart --> Defuser
+    DocStart --> PiPJs
+    DocStart --> BrowseJs
+    DocStart --> CommunityJs
+    DocStart --> FiltersCSS
+
+    CoreBridge <-->|__ltNative / fallback| Coordinator
+    Coordinator -->|Download / SB / RYD| DownloadSvc
+    Coordinator -->|SB / RYD| CommunityClients
     PlayerWebView --> AudioSubs
 ```
 
 ---
 
-## 2. Kiến Trúc 2 Tầng View & In-App MiniPlayer (Dual-Layer Native Sliding Sheet)
+## 2. Khởi Động Nền & Kiến Trúc 2 Tầng View (Lazy Player + SPA Reuse)
 
-### Vấn Đề Của Trình Duyệt Web Truyền Thống:
-Trên các trình duyệt di động hoặc Web wrapper đơn giản, khi người dùng đang ở Trang chủ và bấm vào 1 video:
-- Trang web chuyển hoàn toàn sang URL `/watch?v=...`.
-- Khi người dùng muốn tìm video khác, họ phải nhấn Back, khiến trang chủ bị tải lại từ đầu, mất sạch vị trí cuộn và danh sách gợi ý.
+### A. Khởi động sớm qua `LiteTubeApp`
+- Đăng ký `android:name=".LiteTubeApp"` trong `AndroidManifest.xml`.
+- Khi tiến trình ứng dụng khởi tạo, `LiteTubeApp` chạy luồng nền mức ưu tiên thấp để làm ấm trước `AppSettings.warmup()`, `AdBlockEngine.init()` và `WebAssetRepository.init()`, đồng thời đặt lịch sau 5 giây dọn sạch thư mục bộ nhớ đệm cũ `cacheDir/yt_static_cache` (`WebResourceCacheManager.clearLegacyDiskCache()`).
+- Khi mở trực tiếp từ Watch Deep Link (`https://youtu.be/...` hoặc `m.youtube.com/watch?v=...`), `MainActivity` tạo và nạp `playerWebView` ngay lập tức, trì hoãn nạp `HOME_URL` trên `browseWebView` cho đến khi người dùng thu nhỏ hoặc đóng trình phát.
 
-### Giải Pháp 2 Tầng View Độc Quyền Của LiteTube:
-Hệ thống sử dụng **2 cá thể WebView độc lập** được điều phối bởi Native Android:
+### B. Mô Hình 2 Tầng View Độc Lập (Dual-Layer Native Sliding Sheet)
 
 ```
 ┌────────────────────────────────────────────────────────┐
 │  MÀN HÌNH CHÍNH (MainActivity)                         │
 │                                                        │
 │  ┌──────────────────────────────────────────────────┐  │
-│  │ TẦNG TRÊN: playerPanel (Sliding Player Layer)    │  │
+│  │ TẦNG TRÊN: playerPanel (DraggablePlayerLayout)   │  │
+│  │  • playerWebView tạo lười tại index 0            │  │
+│  │  • playerProgressBar (3dp) phía trên miniBar     │  │
 │  │                                                  │  │
-│  │ [EXPANDED]: Che kín toàn màn hình khi xem video  │  │
-│  │                                                  │  │
-│  │ [COLLAPSED]: Thu nhỏ thành MiniPlayer Bar (64dp) │  │
+│  │ [EXPANDED]: Toàn màn hình, tạm dừng browseWebView│  │
+│  │ [COLLAPSED]: MiniPlayer 64dp ở đáy + setMiniMode │  │
 │  │  ┌──────────┬──────────────────────┬───┬───┐    │  │
 │  │  │ Video    │ Tiêu đề video & kênh │ ▶ │ ✕ │    │  │
 │  │  └──────────┴──────────────────────┴───┴───┘    │  │
@@ -101,25 +115,19 @@ Hệ thống sử dụng **2 cá thể WebView độc lập** được điều p
 │                                                        │
 │  ┌──────────────────────────────────────────────────┐  │
 │  │ TẦNG DƯỚI: SwipeRefreshLayout + webView (Browse) │  │
-│  │                                                  │  │
-│  │ • Duyệt Trang chủ, Kênh đăng ký, Tìm kiếm...     │  │
-│  │ • 100% Giữ nguyên vị trí cuộn & feed             │  │
-│  │ • Hoàn toàn không bị che khuất khi MiniPlayer    │  │
-│  │   thu nhỏ ở đáy!                                 │  │
+│  │  • Duyệt Trang chủ, Đăng ký, Tìm kiếm & Shorts   │  │
+│  │  • Tự đánh thức ngay tại ACTION_DOWN / collapse  │  │
+│  │  • 100% nhận cảm ứng phía trên thanh 64dp        │  │
 │  └──────────────────────────────────────────────────┘  │
 └────────────────────────────────────────────────────────┘
 ```
 
-1. **Tầng Dưới (`webView` - Browse View):**
-   - Chỉ đảm nhiệm việc duyệt bảng tin (Trang chủ, Tab Đăng ký, Tìm kiếm, Trang Kênh cá nhân).
-   - Được bảo vệ bởi scriptlet `browseWatchInterceptorJs`.
-   - Khi người dùng bấm vào một video trên trang chủ: Scriptlet bắt sự kiện `click` ở Capture Phase và hook `history.pushState` của SPA router, chặn không cho `webView` chuyển trang, đồng thời bắn URL video sang Native thông qua `AndroidBridge.openWatchLayer(url)`.
-
-2. **Tầng Trên (`playerPanel` - Player Layer):**
-   - Chứa `playerWebView` chuyên trách phát video, xử lý âm thanh, fullscreen và PiP.
-   - Khi nhận URL từ tầng dưới, `playerPanel` bung to (`EXPANDED`) và bắt đầu phát video.
-   - Khi người dùng vuốt xuống (`playerDragArea`) hoặc bấm nút mũi tên xuống: `collapsePlayer()` trượt xuống đáy và co kích thước của `playerPanel` về đúng **64dp** ở đáy màn hình.
-   - Video thu nhỏ được scale mượt mà vào khung 104dp bên trái thanh `miniPlayerBar`. Toàn bộ vùng màn hình phía trên thuộc về `webView`, cho phép người dùng cuộn và tương tác trang chủ 100% tự do.
+1. **Chuyển video SPA nội bộ & Warm-Keep:**
+   - Khi mở video mới trên `playerWebView` đã sẵn sàng, `PlayerSheetController` gọi `window.__liteTube.navigateWatch(relPath)` để kích hoạt router SPA của `ytm-app` thay vì nạp lại toàn bộ tài liệu HTML; kèm **watchdog 600ms** tự fallback sang `loadUrl()` nếu URL chưa đổi.
+   - Khi nhấn nút `[✕]` đóng MiniPlayer, thay vì `loadUrl("about:blank")` lập tức gây tốn CPU khởi tạo lại lần sau, `PlayerSheetController` gọi `stopAndReleaseMedia()` + `pauseRendering()` và giữ ấm WebView trong **30 giây** (máy RAM thấp) hoặc **90 giây** (máy thường) trước khi giải phóng về `about:blank` (hoặc xả ngay khi hệ thống báo `onTrimMemory`).
+2. **Tiết kiệm GPU/CPU cho máy phổ thông:**
+   - Khi `playerPanel` ở trạng thái `EXPANDED`, `browseWebView.pauseRendering()` được gọi để tránh WebView ẩn phía dưới tiêu tốn GPU; `DraggablePlayerLayout` kích hoạt callback `onVideoZoneTouchDown` để `browseWebView.resumeRendering()` ngay tại sự kiện `ACTION_DOWN` trước khi thao tác vuốt xuống bắt đầu.
+   - Khi ở trạng thái `COLLAPSED`, `core.setMiniMode(true)` gắn `html[data-litetube-mini="1"]` giúp `player_ui.css` tắt hiệu ứng blur và ẩn phần đề xuất/bình luận bên dưới khung phát (`content-visibility: hidden`).
 
 ---
 
@@ -127,52 +135,41 @@ Hệ thống sử dụng **2 cá thể WebView độc lập** được điều p
 
 ```mermaid
 flowchart LR
-    Request["Request Mạng từ YouTube"] --> CacheCheck{"Kiểm tra Cache Tĩnh<br>(WebResourceCacheManager)"}
-    CacheCheck -->|Có trong Cache| ReturnCached["Trả về dữ liệu bộ nhớ đệm (0ms)"]
-    CacheCheck -->|Không có trong Cache| Tier1{"TẦNG 1: Native Network Filter<br>(AdBlockEngine)"}
-    
-    Tier1 -->|Trùng Domain/Endpoint Quảng cáo| Drop["Chặn lập tức O(1)<br>(WebResourceResponse rỗng)"]
-    Tier1 -->|Hợp lệ| Pass["Tải từ mạng qua Chromium Engine"]
-    
-    Pass --> Tier2{"TẦNG 2: Client Defusers<br>(youtube_defuser.js)"}
-    Tier2 -->|InnerTube Player API| Sanitize["Gọt sạch adPlacements & adSlots"]
-    Tier2 -->|SSAI Ghép luồng vào video| Speedup["Tua 16x + Mute + Auto-skip (0.2s)"]
-    Tier2 -->|Sự kiện visibilitychange| BlockPause["Vô hiệu hóa lệnh pause ngầm"]
-    
-    Tier2 --> Tier3{"TẦNG 3: Cosmetic DOM Filter<br>(cosmetic_rules.css)"}
-    Tier3 --> Clean["Ẩn sạch Banner, Mealbar, Upsell Promos"]
+    Request["Request Mang tu YouTube"] --> Tier1{"TANG 1: Native Network Filter<br>(AdBlockEngine.isBlocked Uri)"}
+    Tier1 -->|Fast-path CDN & /videoplayback| Pass["Chromium HTTP Disk Cache / Mang"]
+    Tier1 -->|Trung Domain/Path quang cao| Drop{"Loai Endpoint"}
+    Drop -->|/youtubei/v1/log_event| EmptyJson["200 application/json {}"]
+    Drop -->|Quang cao / Telemetry khac| EmptyRes["200 text/plain rong"]
+
+    Pass --> Tier2{"TANG 2: 1 Bundled Doc-Start Script<br>(yt_core_bridge + youtube_defuser)"}
+    Tier2 -->|InnerTube Player API| Sanitize["Got adPlacements, adSlots, playerAds"]
+    Tier2 -->|SSAI Ghep luong| Speedup["Tua 16x + Mute + Auto-skip"]
+    Tier2 -->|visibilitychange / pause gia| BlockPause["Chan auto-pause ngam"]
+
+    Tier2 --> Tier3{"TANG 3: Cosmetic & UX CSS<br>(JSONObject.quote -> style.textContent)"}
+    Tier3 --> Clean["An Banner, Upsell, toi uu Ambient/Mini"]
 ```
 
 ### Tầng 1: Native Network Filtering (`AdBlockEngine.kt`)
-- **Điểm can thiệp:** `WebViewClient.shouldInterceptRequest(view, request)`.
-- **Cơ chế:**
-  - Tra cứu trong `HashSet<String>` nạp từ `filters/blocked_domains.txt` trong thời gian $O(1)$.
-  - Hỗ trợ domain chính xác, subdomain (`host.endsWith(".$blocked")`) và các endpoint telemetry ngầm (`/api/stats/ads`, `/pagead/`, `/youtubei/v1/log_event`).
-  - Nếu phát hiện quảng cáo, trả về `WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))` ngay lập tức.
+- Chặn trực tiếp trong `AppWebViewClient.shouldInterceptRequest` bằng `AdBlockEngine.isBlocked(uri)` không cấp phát chuỗi URL toàn phần hay `lowercase()`.
+- Fast-path bỏ qua nhanh `/videoplayback` trên các host `*.googlevideo.com` hợp lệ (vẫn kiểm tra `video-ad-stats.googlevideo.com` và rule tường minh) cùng CDN tĩnh (`i.ytimg.com`, `s.ytimg.com`, `fonts.gstatic.com`).
+- Trả về `200 application/json "{}"` đối với `/youtubei/v1/log_event` bị chặn để tránh YouTube retry liên tục; các domain/path quảng cáo khác trả về phản hồi rỗng.
+- Tài nguyên tĩnh JS/CSS/Font do **Chromium HTTP Disk Cache** gốc xử lý trực tiếp (không còn double-fetch hay nghẽn `WebResourceCacheManager` tại `shouldInterceptRequest`).
 
-### Tầng 2: Scriptlet & API Defuser (`youtube_defuser.js`)
-- **Điểm kích hoạt:** `WebViewCompat.addDocumentStartJavaScript()` (thời điểm `DOCUMENT_START`).
-- **Cơ chế:**
-  - **Gọt JSON API:** Ghi đè `JSON.parse` và proxy đối tượng `window.ytInitialPlayerResponse` cùng `window.fetch` (`/youtubei/v1/player`). Xóa bỏ hoàn toàn các trường `adPlacements`, `adSlots`, `playerAds`.
-  - **Khắc chế SSAI (Server-Side Ad Insertion):** Khi quảng cáo được chèn trực tiếp vào luồng stream video chính (`.ad-showing`), vòng lặp giám sát 150ms sẽ:
-    1. Bật `muted = true`.
-    2. Đẩy tốc độ phát `playbackRate = 16.0`.
-    3. Gán `currentTime = duration` để tua đến khung hình cuối.
-    4. Tìm và kích hoạt toàn bộ các nút skip (`.ytp-ad-skip-button`).
-    $\rightarrow$ Quảng cáo kết thúc trong ~0.2 giây mà không phát ra tiếng.
-  - **Bảo vệ luồng âm thanh:** Chặn sự kiện `visibilitychange`, `webkitvisibilitychange`, `pagehide` và ghi đè getter của `document.hidden = false`, `document.visibilityState = 'visible'`.
+### Tầng 2: Hợp Nhất Scriptlets `DOCUMENT_START` (`WebAssetRepository.kt`)
+- Toàn bộ JS và CSS được đóng gói thành **1 lần đăng ký `WebViewCompat.addDocumentStartJavaScript` (1 `ScriptHandler`)** cho mỗi WebView, giới hạn chặt trong `AppWebViewClient.YOUTUBE_SCRIPT_ORIGINS`.
+- Toàn bộ gói được bọc bởi kiểm tra subframe `(function(){ if (window !== window.top) return; ... })();` để không bao giờ chạy trong iframe quảng cáo, OAuth hay reCAPTCHA.
+- Với WebView Chromium < 89 không hỗ trợ `DOCUMENT_START_SCRIPT`, có đường dự phòng chạy 1 lần được bảo vệ bằng `if(!window.__liteTube){...}` chống tiêm trùng lặp.
 
-### Tầng 3: Cosmetic Filtering (`cosmetic_rules.css`)
-- **Cơ chế tiêm:** Nạp file CSS từ assets, mã hóa Base64 và tiêm vào trang bằng script an toàn tuân thủ Content Security Policy (Trusted Types):
-  ```javascript
-  style.textContent = (window.TextDecoder ? new TextDecoder('utf-8').decode(bytes) : bin);
-  ```
+### Tầng 3: Cosmetic & UX CSS Tuân Thủ Trusted Types CSP
+- `WebAssetRepository.quoteJsString()` dùng `JSONObject.quote()` kết hợp thoát ký tự `U+2028`/`U+2029` để nhúng thẳng CSS vào gói JS, sau đó gắn qua một `<style>` chung bằng `style.textContent` (loại bỏ hoàn toàn Base64, `atob`, `TextDecoder` và không chèn lại DOM ở `DOMContentLoaded`).
+- Tuyệt đối không dùng bộ chọn `:has()` hay wildcard không thẻ kiểu `[class*="..."]`, và **không bao giờ** ẩn `.ad-showing`/`.ad-interrupting`.
 
 ---
 
-## 4. Hệ Thống Bộ Nhớ Đệm Tĩnh (Static Preload Cache Manager)
+## 4. Kiến Trúc Bảo Mật & Ổn Định Đa Thiết Bị
 
-`WebResourceCacheManager` hoạt động song song với `AdBlockEngine` tại `shouldInterceptRequest`:
-- Nhận diện các tài nguyên tĩnh: JavaScript bundles, CSS, Web Fonts (`roboto*.woff2`), SVG Icons.
-- Lưu trữ cục bộ 2 tầng (Memory `LruCache` 12MB + Disk `cacheDir/yt_static_cache/` 50MB) với mã băm `SHA-256` của URL chuẩn hóa làm khóa định danh, có cơ chế chống tải đúp `Single-Flight`, nén `gzip` và xác thực MIME chống lỗi Captive Portal.
-- Khi trang yêu cầu lại, trả về dữ liệu từ bộ nhớ đệm cục bộ với mã trạng thái HTTP 200, loại bỏ độ trễ mạng và tiết kiệm băng thông 4G/5G.
+1. **Cầu nối IPC giới hạn Origin (`__ltNative`):** Sử dụng `WebViewCompat.addWebMessageListener` giới hạn theo `YOUTUBE_SCRIPT_ORIGINS`, kiểm tra bắt buộc `isMainFrame`, scheme `https`, `UrlUtils.isYouTubeHost` và kiểu chuỗi JSON. Đường dự phòng `@JavascriptInterface` (`AndroidBridge`) xác thực nguồn bằng `@Volatile currentPageUrl` của `AppWebViewClient` (tuyệt đối không truy cập `WebView.url` trên luồng `JavaBridge`).
+2. **Tự phục hồi tiến trình Renderer (`onRenderProcessGone`):** Khi Chromium renderer bị OOM killer thu hồi trên máy RAM thấp, `MainActivity` hủy sạch WebView hỏng, khởi tạo lại WebView mới gắn lại đầy đủ bridge/client/listener, kèm giới hạn tối đa 2 lần khôi phục trong 30 giây chống vòng lặp crash.
+3. **Bảo vệ dữ liệu sao lưu & Bộ nhớ đệm:** Cấu hình selective backup qua `res/xml/backup_rules.xml` và `res/xml/data_extraction_rules.xml` chỉ sao lưu `sharedpref/youtube_lite_prefs.xml` (loại trừ cookie đăng nhập `app_webview`, `database`, `file`, `external`). Chức năng Xóa bộ nhớ đệm chỉ gọi `WebView.clearCache(true)` một lần và bỏ qua `cacheDir/WebView` cùng `noBackupFilesDir/dl_tmp`.
+4. **Hành vi bền bỉ trên Android 8–15:** Xử lý `uiMode|density` trong `configChanges`, chuyển fullscreen sang `WindowInsetsControllerCompat` + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, cài đặt `onPictureInPictureRequested()` trên API 30+, và `VideoDownloadService.onTimeout(startId)` tương thích API 34/35.

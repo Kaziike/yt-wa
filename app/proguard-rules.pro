@@ -25,3 +25,10 @@
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
     <fields>;
 }
+
+# Strip verbose/debug logs in release builds (preserve Log.w/Log.e diagnostics)
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static boolean isLoggable(java.lang.String, int);
+}

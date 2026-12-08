@@ -1,77 +1,93 @@
 ﻿# Xử Lý Sự Cố & Lỗi Thực Tế (Troubleshooting)
 
-Tài liệu này tổng hợp toàn bộ các sự cố kỹ thuật thực tế đã được phát hiện, điều tra và giải quyết triệt để trong quá trình phát triển và kiểm toán mã nguồn dự án **LiteTube**.
+Tài liệu này tổng hợp các sự cố kỹ thuật thực tế đã được phát hiện, điều tra và khắc phục triệt để trong quá trình phát triển và tối ưu **LiteTube**.
 
 ---
 
-## 1. Lỗi AAPT: `attribute android:layoutHeight not found`
+## 1. Video Tải Xuống Bị Giật, Rớt FPS (~15–20 FPS) Hoặc Mất Tiếng Trên Máy Phổ Thông
 
 ### Hiện tượng
-Khi chạy `./gradlew assembleDebug`, bước `:app:processDebugResources` báo lỗi không tìm thấy thuộc tính `android:layoutHeight` / `android:layoutWidth`.
-
-### Nguyên nhân & Cách khắc phục
-Trong file XML layout Android, các thuộc tính kích thước bắt buộc viết theo chuẩn **snake_case** (`android:layout_width`, `android:layout_height`) thay vì camelCase.
-
----
-
-## 2. PiP Bị Màn Hình Đen Nhưng Vẫn Có Tiếng (Black Screen on PiP)
-
-### Hiện tượng
-Cửa sổ Picture-in-Picture nổi lên chỉ hiển thị màu đen nhưng âm thanh vẫn phát bình thường.
-
-### Nguyên nhân & Cách khắc phục
-Đặt `LAYER_TYPE_HARDWARE` trên `WebView` tạo offscreen buffer xung đột khi cửa sổ co nhỏ đột ngột về khung PiP (trong khi Activity đã bật `android:hardwareAccelerated="true"`). Khắc phục bằng cách giữ `view.setLayerType(View.LAYER_TYPE_NONE, null)`.
-
----
-
-## 3. Nút Điều Khiển Trên Cửa Sổ PiP & Bảo Mật Broadcast Trên Android 13/14
-
-### Hiện tượng
-Các nút `RemoteAction` trên cửa sổ PiP được gọi từ tiến trình hệ thống (`com.android.systemui`), nên `RECEIVER_NOT_EXPORTED` sẽ làm liệt nút; ngược lại nếu dùng `RECEIVER_EXPORTED` cho toàn bộ action mà không xác thực thì ứng dụng bên thứ 3 có thể giả mạo lệnh điều khiển.
-
-### Cách khắc phục
-1. Toàn bộ điều khiển giữa `MediaService` và tầng phát sử dụng giao tiếp nội bộ trực tiếp trong tiến trình (`MediaService.CommandListener` + `PendingIntent.getService` với `android:exported="false"`).
-2. Chỉ đăng ký `BroadcastReceiver` (`RECEIVER_EXPORTED`) trong `PipController` cho các nút của cửa sổ PiP và đính kèm khóa phiên ngẫu nhiên `EXTRA_PIP_TOKEN` (`UUID` sinh mới trong RAM mỗi lần chạy), từ chối mọi broadcast không khớp token.
-
----
-
-## 4. Văng Ứng Dụng `IllegalArgumentException` Khi Vào PiP Với Video Siêu Dọc / Siêu Rộng
-
-### Nguyên nhân & Cách khắc phục
-Android giới hạn tỷ lệ `PictureInPictureParams.Builder().setAspectRatio(...)` trong đoạn `[1 / 2.39, 2.39]`. `PipController.clampedAspectRatio()` tự động kẹp mọi tỷ lệ khung hình vào khoảng an toàn này trước khi truyền cho hệ điều hành.
-
----
-
-## 5. Vi Phạm Chính Sách Trusted Types CSP Khi Tiêm CSS Trên `m.youtube.com`
-
-### Nguyên nhân & Cách khắc phục
-YouTube Mobile chặn việc gán chuỗi HTML trực tiếp (`innerHTML`). `WebAssetRepository` mã hóa CSS sang Base64 và giải mã qua `TextDecoder` gán vào `style.textContent`, tuân thủ tuyệt đối TrustedHTML CSP.
-
----
-
-## 6. Tự Tua Mất Video Chính & Ẩn Mất Trình Phát Khi Có Quảng Cáo SSAI
-
-### Hiện tượng
-Video thật đôi lúc tự nhảy thẳng về cuối hoặc mất tốc độ xem `1.5x/2x`; khung trình phát bị đen 0px khi chớm có quảng cáo.
+Video 1080p/60fps tải xuống phát bị khựng hình rõ rệt dù file gốc trên YouTube rất mượt; trên một số máy Android 14/15 phổ thông (như Samsung A05, Honor X7d), video tải về còn gây nóng máy và rớt khung hình.
 
 ### Nguyên nhân đã xác minh
-1. Thẻ `<div class="video-ads ytp-ad-module"></div>` tồn tại rỗng thường trực trong DOM của `#movie_player`. Nếu bộ lọc SSAI kiểm tra `.video-ads`, script sẽ lầm tưởng đang phát quảng cáo suốt thời gian xem video thật.
-2. Class `.ad-showing` và `.ad-interrupting` được gắn trực tiếp lên `#movie_player`; đặt `display: none !important` cho hai class này trong `cosmetic_rules.css` sẽ làm biến mất toàn bộ trình phát video.
+1. `MediaMuxerHelper` trước đây ép `if (rawPts < lastPts) rawPts = lastPts` đối với mọi frame, vô tình phá hủy thứ tự hiển thị B-frame của luồng H.264 và khiến `MediaMuxer` không sinh bảng `ctts` trong container MP4.
+2. Logic chọn luồng cũ dùng mẹo cộng bitrate khiến máy Android 14+ đôi khi chọn luồng **AV1 giải mã phần mềm** thay vì H.264/VP9 giải mã phần cứng; ngoài ra việc ghi gói 0-byte `BUFFER_FLAG_END_OF_STREAM` có thể gây crash trên OEM API 26–28.
 
 ### Cách khắc phục
-- Gỡ `.ad-showing` và `.ad-interrupting` khỏi `cosmetic_rules.css`.
-- Trong `youtube_defuser.js`, sử dụng `MutationObserver` kết hợp `isAdShowingNow()` chỉ nhận diện khi `#movie_player` mang class `.ad-showing`/`.ad-interrupting` hoặc nút/lớp phủ quảng cáo thực sự hiển thị; lưu và khôi phục đúng `savedPlaybackRate` của người dùng, đồng thời chỉ tua nhanh đối với clip quảng cáo ngắn (`duration <= 300s`).
+- Đưa vào `MuxTimestampNormalizer`: giữ nguyên vẹn PTS B-frame ngoài thứ tự cho video MP4, dịch chung một mức `baseShiftUs` nếu có edit-list âm, chỉ ép đơn điệu cho audio và video WebM.
+- Bỏ hoàn toàn 0-byte EOS write, đưa `muxer.stop()` vào khối `try` (không nuốt lỗi file hỏng), và mở rộng `ByteBuffer` động tới 16 MB.
+- `VideoStreamExtractor` truy vấn `MediaCodecList` để ưu tiên codec có bộ giải mã phần cứng (`H.264 > HW-VP9 > HW-HEVC > HW-AV1 > SW-*`).
 
 ---
 
-## 7. Hỏng Ghi Đĩa `yt_static_cache` Sau Khi Bấm "Xóa Bộ Nhớ Đệm"
+## 2. Xóa Bộ Nhớ Đệm Làm Hỏng WebView Hoặc Hủy Nhầm Video Đang Tải
 
 ### Nguyên nhân & Cách khắc phục
-Gọi `context.cacheDir.deleteRecursively()` xóa mất cả thư mục gốc `cacheDir` lẫn thư mục con `yt_static_cache`, gây lỗi `FileNotFoundException` cho các lần lưu sau. `AppSettings.clearAppCacheAsync()` đã được sửa để chỉ xóa các phần tử con bên trong `cacheDir` trên luồng nền và gọi `WebResourceCacheManager.ensureCacheDir()` tái tạo thư mục ngay lập tức.
+- Trước đây việc xóa đệ quy `cacheDir` vừa có nguy cơ chạm vào thư mục nội bộ `cacheDir/WebView` của Chromium, vừa xóa mất `cacheDir/dl_tmp` đang chứa video tải dở.
+- **Khắc phục:** Chuyển tệp tạm tải xuống sang `context.noBackupFilesDir/dl_tmp`, ngưng intercept của `WebResourceCacheManager` (dùng trực tiếp Chromium HTTP Disk Cache), và sửa `AppSettings.clearAppCacheAsync()` bỏ qua hoàn toàn `cacheDir/WebView` cùng `dl_tmp`, chỉ dọn Chromium cache qua một lần gọi chuẩn `WebView.clearCache(true)`.
 
 ---
 
-## 8. Quy Tắc `domain/path` Trong `blocked_domains.txt` Không Khớp
+## 3. Lỗi AAPT: `attribute android:layoutHeight not found`
 
 ### Nguyên nhân & Cách khắc phục
-`uri.host` không bao giờ chứa phần đường dẫn `/path` (như `play.google.com/log` hay `youtube.com/api/stats/qoe`). `AdBlockEngine` đã tách riêng tập `blockedDomains` và bảng `hostPathRules`, đồng thời đối chiếu từng cấp tên miền cha trong `O(k)` với `RuleSnapshot` bất biến an toàn đa luồng.
+Trong file XML layout Android, thuộc tính kích thước bắt buộc viết theo chuẩn **snake_case** (`android:layout_width`, `android:layout_height`) thay vì camelCase.
+
+---
+
+## 4. PiP Bị Màn Hình Đen Nhưng Vẫn Có Tiếng (Black Screen on PiP)
+
+### Nguyên nhân & Cách khắc phục
+Đặt `LAYER_TYPE_HARDWARE` trên `WebView` tạo offscreen buffer xung đột khi cửa sổ co đột ngột về khung PiP (trong khi Activity đã bật `android:hardwareAccelerated="true"`). Khắc phục bằng cách luôn giữ `view.setLayerType(View.LAYER_TYPE_NONE, null)` trên cả 2 WebView.
+
+---
+
+## 5. Nút PiP, `RECEIVER_EXPORTED`, `BadParcelableException` & Tỷ Lệ Khung Hình
+
+### Hiện tượng & Rủi ro
+- `RemoteAction` của cửa sổ PiP được gọi từ `com.android.systemui` nên `RECEIVER_NOT_EXPORTED` sẽ làm liệt nút; ngược lại receiver exported cần chống lệnh giả mạo và chống Intent mang `Parcelable` lạ gây crash `BadParcelableException`.
+- Video quá dọc hoặc quá rộng vượt đoạn `[1/2.39, 2.39]` gây `IllegalArgumentException` khi gọi `setAspectRatio`.
+
+### Cách khắc phục
+1. Điều khiển `MediaService` đi nội bộ trong tiến trình qua `WeakReference<CommandListener>` + `PendingIntent.getService` (`android:exported="false"`).
+2. `PipController` giữ `RECEIVER_EXPORTED` kèm khóa phiên `EXTRA_PIP_TOKEN` (`UUID` sinh ngẫu nhiên mỗi phiên), gán `setExtrasClassLoader(activity.classLoader)` và bọc toàn bộ `onReceive()` trong `try/catch`.
+3. Kẹp tỷ lệ qua `PipController.clampedAspectRatio()`, cache `RemoteAction` + state-diff tránh spam IPC, và hỗ trợ `onPictureInPictureRequested()` trên API 30+.
+
+---
+
+## 6. Crash Tiến Trình Renderer WebView (`onRenderProcessGone`) Trên Máy RAM Thấp
+
+### Hiện tượng
+Trên máy 3–4 GB RAM khi mở nhiều ứng dụng hoặc xem lâu, Android OOM killer có thể kết thúc tiến trình Chromium renderer, khiến ứng dụng bị văng trắng nếu Activity không xử lý `onRenderProcessGone`.
+
+### Cách khắc phục
+`AppWebViewClient.onRenderProcessGone()` trả về `true` và ủy quyền về `MainActivity` để `safeDestroy()` WebView hỏng, khởi tạo lại WebView mới gắn lại toàn bộ bridge/client/listener, kèm giới hạn tối đa 2 lần phục hồi trong 30 giây tránh vòng lặp crash; kết hợp `onTrimMemory()` tự xả `playerWebView` đang ở trạng thái warm-keep.
+
+---
+
+## 7. Vi Phạm Chính Sách Trusted Types CSP Khi Tiêm CSS Trên `m.youtube.com`
+
+### Nguyên nhân & Cách khắc phục
+YouTube Mobile chặn tuyệt đối việc gán `innerHTML` hay thực thi chuỗi không đáng tin. `WebAssetRepository.buildDocumentStartBundle()` thoát chuỗi CSS bằng `JSONObject.quote()` (+ escape `U+2028`/`U+2029`) và gán trực tiếp vào `style.textContent` của một phần tử `<style>` duy nhất — vừa tuân thủ 100% Trusted Types CSP, vừa loại bỏ hoàn toàn chi phí giải mã Base64/`TextDecoder`.
+
+---
+
+## 8. Tự Tua Mất Video Chính, Ẩn Mất Trình Phát Hoặc Bị Chặn Nút Pause Khi Có Quảng Cáo SSAI
+
+### Nguyên nhân & Cách khắc phục
+- Không bao giờ thêm `.ad-showing` hay `.ad-interrupting` vào `cosmetic_rules.css` (vì hai class này nằm trực tiếp trên `#movie_player`).
+- `youtube_defuser.js` chỉ kích hoạt tua nhanh SSAI khi phát hiện lớp quảng cáo thực sự hiển thị (tránh khớp thẻ `.video-ads` rỗng và tránh xử lý lại trên mutation autohide/buffering), khôi phục đúng `savedPlaybackRate`, và thay kiểm tra `e.isTrusted` (vốn hay chặn nhầm lệnh `pause()` hợp lệ từ PiP/Notification) bằng kiểm tra thao tác chạm gần nhất + `allowPauseUntil` giới hạn trên thẻ `<video>` chính.
+
+---
+
+## 9. Quy Tắc `domain/path` Không Khớp Hoặc Chặn Nhầm `/videoplayback`
+
+### Nguyên nhân & Cách khắc phục
+`uri.host` không chứa phần đường dẫn `/path` (như `play.google.com/log` hay `youtube.com/api/stats/qoe`). `AdBlockEngine` tách riêng `blockedDomains` và `hostPathRules` trong `RuleSnapshot` bất biến, dùng `isBlocked(uri)` đối chiếu không cấp phát chuỗi kèm fast-path cho `/videoplayback` trên `*.googlevideo.com` không phải ad-host (vẫn chặn `video-ad-stats.googlevideo.com` và các rule tường minh).
+
+---
+
+## 10. Lỗi `ForegroundServiceStartNotAllowedException` Khi Tắt Màn Hình Trên Android 12–15
+
+### Nguyên nhân & Cách khắc phục
+Bắt đầu Foreground Service sau khi Activity đã hoàn toàn xuống nền có thể bị Android 12+ chặn. `MainActivity.onPause()` gọi `playbackCoordinator.onActivityPaused()` để pre-start `MediaService` ngay trong cửa sổ foreground khi video đang phát; đồng thời `MediaService` bọc `startForeground()` an toàn, xử lý `onTaskRemoved()` và `VideoDownloadService` cài đặt `onTimeout(startId: Int)` tránh bị hệ thống ném ngoại lệ hết hạn `dataSync` FGS.

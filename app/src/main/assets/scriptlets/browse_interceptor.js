@@ -1,8 +1,11 @@
 (function() {
     'use strict';
 
+    if (window !== window.top) return;
     if (window.__liteTubeBrowseInstalled) return;
     window.__liteTubeBrowseInstalled = true;
+
+    if (!window.__liteTubeIsBrowse) return;
 
     var core = window.__liteTube;
 
@@ -12,39 +15,32 @@
             var target = document.head || document.documentElement;
             if (!target) return;
             var domains = [
-                'https://m.youtube.com',
                 'https://i.ytimg.com',
                 'https://s.ytimg.com',
-                'https://yt3.ggpht.com',
-                'https://fonts.gstatic.com'
+                'https://yt3.ggpht.com'
             ];
             for (var i = 0; i < domains.length; i++) {
-                var d = domains[i];
                 var lPre = document.createElement('link');
                 lPre.rel = 'preconnect';
-                lPre.href = d;
+                lPre.href = domains[i];
                 lPre.crossOrigin = 'anonymous';
                 target.appendChild(lPre);
-
-                var lDns = document.createElement('link');
-                lDns.rel = 'dns-prefetch';
-                lDns.href = d;
-                target.appendChild(lDns);
             }
         } catch (e) {}
     }
 
-    if (document.readyState === 'loading') {
+    if (document.head) {
+        installPreconnectHints();
+    } else if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', installPreconnectHints, { once: true });
     } else {
         installPreconnectHints();
     }
 
-    if (!window.__liteTubeIsBrowse) return;
-
     var ITEM_ID = 'ytlite-select-site-item';
     var selectSiteObserver = null;
     var selectSiteRaf = 0;
+    var routeCheckTimers = [];
 
     function isSelectSiteUrl() {
         try {
@@ -74,6 +70,16 @@
         if (selectSiteObserver) {
             selectSiteObserver.disconnect();
             selectSiteObserver = null;
+        }
+        if (selectSiteRaf && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(selectSiteRaf);
+            selectSiteRaf = 0;
+        }
+    }
+
+    function clearRouteCheckTimers() {
+        while (routeCheckTimers.length > 0) {
+            clearTimeout(routeCheckTimers.pop());
         }
     }
 
@@ -116,6 +122,16 @@
             }
         }
         return null;
+    }
+
+    function openNativeSettings() {
+        if (core && core.bridge) {
+            core.bridge.openSettings();
+            return;
+        }
+        if (window.AndroidBridge && typeof window.AndroidBridge.openSettings === 'function') {
+            window.AndroidBridge.openSettings();
+        }
     }
 
     function createSelectSiteRow() {
@@ -168,9 +184,7 @@
         row.onclick = function(e) {
             e.preventDefault();
             e.stopPropagation();
-            if (window.AndroidBridge && typeof window.AndroidBridge.openSettings === 'function') {
-                window.AndroidBridge.openSettings();
-            }
+            openNativeSettings();
         };
         return row;
     }
@@ -219,6 +233,7 @@
 
     function checkRouteForSelectSite() {
         if (!isSelectSiteUrl()) {
+            clearRouteCheckTimers();
             stopSelectSiteObserver();
             removeSelectSiteItem();
             return;
@@ -226,7 +241,6 @@
 
         injectSelectSiteItem();
 
-        // Keep observing while on select_site so SPA DOM swaps/hydration never wipe out the item
         if (!selectSiteObserver && window.MutationObserver) {
             var root = document.body || document.documentElement;
             if (root) {
@@ -237,7 +251,7 @@
                         return;
                     }
                     var existing = document.getElementById(ITEM_ID);
-                    if (existing && existing.isConnected && !existing.closest('[hidden]') && existing.offsetHeight > 0) {
+                    if (existing && existing.isConnected && !existing.closest('[hidden]')) {
                         return;
                     }
                     scheduleSelectSiteInject();
@@ -253,10 +267,16 @@
     }
 
     function scheduleRouteChecks() {
+        clearRouteCheckTimers();
+        if (!isSelectSiteUrl()) {
+            stopSelectSiteObserver();
+            removeSelectSiteItem();
+            return;
+        }
         checkRouteForSelectSite();
-        setTimeout(checkRouteForSelectSite, 80);
-        setTimeout(checkRouteForSelectSite, 300);
-        setTimeout(checkRouteForSelectSite, 750);
+        routeCheckTimers.push(setTimeout(checkRouteForSelectSite, 80));
+        routeCheckTimers.push(setTimeout(checkRouteForSelectSite, 300));
+        routeCheckTimers.push(setTimeout(checkRouteForSelectSite, 750));
     }
 
     window.__liteTubeEnsureSelectSite = scheduleRouteChecks;
@@ -289,7 +309,11 @@
             var origin = window.location.origin || 'https://m.youtube.com';
             fullUrl = origin + (fullUrl.indexOf('/') === 0 ? '' : '/') + fullUrl;
         }
-        if (isWatchUrl(fullUrl) && window.AndroidBridge && typeof window.AndroidBridge.openWatchLayer === 'function') {
+        if (!isWatchUrl(fullUrl)) return false;
+        if (core && core.bridge && core.bridge.openWatchLayer(fullUrl)) {
+            return true;
+        }
+        if (window.AndroidBridge && typeof window.AndroidBridge.openWatchLayer === 'function') {
             window.AndroidBridge.openWatchLayer(fullUrl);
             return true;
         }
@@ -320,30 +344,43 @@
         };
     } catch (e) {}
 
+    var NON_WATCH_INTERACTIVE_SELECTOR =
+        'button, [role="button"], ytm-menu-renderer, .media-item-menu, ' +
+        'ytm-subscribe-button-renderer, ytm-channel-thumbnail-with-link-renderer, ' +
+        'ytm-compact-channel-renderer, ytm-reel-item-renderer, ytm-shorts-lockup-view-model';
+
     document.addEventListener('click', function(e) {
         try {
             var el = e.target;
             if (!el || !el.closest) return;
 
-            var anchor = el.closest('a');
-            if (anchor && anchor.href && isWatchUrl(anchor.href)) {
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
-                dispatchWatchUrl(anchor.href);
-                return;
-            }
+            if (el.closest(NON_WATCH_INTERACTIVE_SELECTOR)) return;
 
-            var videoContainer = el.closest(
-                'ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-item-section-renderer, ytm-media-item'
-            );
-            if (videoContainer) {
-                var innerA = videoContainer.querySelector('a[href*="/watch"]');
-                if (innerA && innerA.href && isWatchUrl(innerA.href)) {
+            var anchor = el.closest('a');
+            if (anchor) {
+                var anchorHref = anchor.getAttribute('href') || anchor.href || '';
+                if (anchorHref && isWatchUrl(anchorHref)) {
                     e.preventDefault();
                     e.stopPropagation();
                     e.stopImmediatePropagation();
-                    dispatchWatchUrl(innerA.href);
+                    dispatchWatchUrl(anchor.href || anchorHref);
+                }
+                // Never hijack clicks on non-watch anchors (channel, shorts, playlist, etc.)
+                return;
+            }
+
+            // Only match single video cards — never broad section containers like ytm-item-section-renderer
+            var videoCard = el.closest(
+                'ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-media-item'
+            );
+            if (videoCard) {
+                var firstLink = videoCard.querySelector('a[href]');
+                var firstHref = firstLink ? (firstLink.getAttribute('href') || firstLink.href || '') : '';
+                if (firstLink && isWatchUrl(firstHref)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    dispatchWatchUrl(firstLink.href || firstHref);
                 }
             }
         } catch (err) {}

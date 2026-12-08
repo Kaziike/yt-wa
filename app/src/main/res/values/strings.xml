@@ -38,6 +38,8 @@
     <string name="download_error_generic">Không thể lấy danh sách chất lượng video. Vui lòng thử lại.</string>
     <string name="download_error_live">Không hỗ trợ tải trực tiếp video đang phát sóng (Livestream).</string>
     <string name="download_error_no_streams">Không tìm thấy luồng tải xuống phù hợp cho video này.</string>
+    <string name="download_error_network">Lỗi kết nối mạng. Vui lòng kiểm tra Internet và thử lại.</string>
+    <string name="download_error_rate_limited">YouTube đang giới hạn truy cập tạm thời. Vui lòng thử lại sau ít phút.</string>
     <string name="download_started_toast">Đang tải xuống: %1$s (%2$s)</string>
     <string name="download_storage_permission_required">Cần cấp quyền bộ nhớ để lưu video vào thư mục Tải xuống</string>
     <string name="download_notif_channel_name">Tải video LiteTube</string>
@@ -45,9 +47,12 @@
     <string name="download_notif_preparing">Đang chuẩn bị tải xuống…</string>
     <string name="download_notif_downloading">Đang tải xuống… %1$d%%</string>
     <string name="download_notif_muxing">Đang ghép hình ảnh &amp; âm thanh…</string>
+    <string name="download_notif_muxing_progress">Đang ghép hình ảnh &amp; âm thanh… %1$d%%</string>
     <string name="download_notif_saving">Đang lưu vào Downloads/LiteTube…</string>
     <string name="download_notif_completed">Đã tải xong • Chạm để mở</string>
     <string name="download_notif_failed">Tải xuống thất bại</string>
+    <string name="download_notif_low_storage">Không đủ dung lượng bộ nhớ để tải video</string>
     <string name="download_notif_cancelled">Đã hủy tải xuống</string>
+    <string name="download_notif_queued_suffix"> (+%1$d đang chờ)</string>
     <string name="download_action_cancel">Hủy</string>
 </resources>

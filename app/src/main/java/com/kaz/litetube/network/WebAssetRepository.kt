@@ -1,8 +1,8 @@
 package com.kaz.litetube.network
 
 import android.content.Context
-import android.util.Base64
 import android.util.Log
+import org.json.JSONObject
 
 object WebAssetRepository {
     private const val TAG = "WebAssetRepository"
@@ -31,6 +31,10 @@ object WebAssetRepository {
     var injectPlayerUiCssJs: String = ""
         private set
 
+    private var quotedBaseUxCss: String = "\"\""
+    private var quotedCosmeticCss: String = "\"\""
+    private var quotedPlayerUiCss: String = "\"\""
+
     const val REMOVE_COSMETIC_CSS_JS =
         "(function(){var s=document.getElementById('__brave_cosmetic_style');if(s&&s.parentNode)s.parentNode.removeChild(s);})();"
 
@@ -49,21 +53,119 @@ object WebAssetRepository {
 
             val baseUxCss = readAssetText(app, "filters/base_ux.css")
             if (baseUxCss.isNotEmpty()) {
-                injectBaseUxCssJs = buildTrustedCssInjector("__brave_base_ux_style", baseUxCss, conditionalAdblock = false)
+                quotedBaseUxCss = quoteJsString(baseUxCss)
+                injectBaseUxCssJs = buildTrustedCssInjector("__brave_base_ux_style", quotedBaseUxCss, conditionalAdblock = false)
             }
 
             val cosmeticCss = readAssetText(app, "filters/cosmetic_rules.css")
             if (cosmeticCss.isNotEmpty()) {
-                injectCosmeticCssJs = buildTrustedCssInjector("__brave_cosmetic_style", cosmeticCss, conditionalAdblock = true)
+                quotedCosmeticCss = quoteJsString(cosmeticCss)
+                injectCosmeticCssJs = buildTrustedCssInjector("__brave_cosmetic_style", quotedCosmeticCss, conditionalAdblock = true)
             }
 
             val playerUiCss = readAssetText(app, "filters/player_ui.css")
             if (playerUiCss.isNotEmpty()) {
-                injectPlayerUiCssJs = buildTrustedCssInjector("__brave_player_ui_style", playerUiCss, conditionalAdblock = false)
+                quotedPlayerUiCss = quoteJsString(playerUiCss)
+                injectPlayerUiCssJs = buildTrustedCssInjector("__brave_player_ui_style", quotedPlayerUiCss, conditionalAdblock = false)
             }
 
             loaded = true
         }
+    }
+
+    /**
+     * Builds a single top-frame-only document-start bundle combining bootstrap settings,
+     * shared Trusted-Types-safe CSS injection, and all modular scriptlets.
+     */
+    fun buildDocumentStartBundle(isBrowseMode: Boolean, settingsJson: String): String {
+        val safeSettingsJson = settingsJson.ifBlank { "{}" }
+        return buildString(131072) {
+            append("(function(){\n")
+            append("if(window!==window.top)return;\n")
+            append("window.__liteTubeIsBrowse=").append(isBrowseMode).append(";\n")
+            append("window.__liteTubeInitialSettings=").append(safeSettingsJson).append(";\n")
+
+            if (coreBridgeJs.isNotEmpty()) {
+                append(coreBridgeJs).append("\n;\n")
+            }
+
+            appendSharedCssMounter(this, isBrowseMode)
+            append("\n;\n")
+
+            if (pipControllerJs.isNotEmpty()) {
+                append(pipControllerJs).append("\n;\n")
+            }
+            if (youtubeDefuserJs.isNotEmpty()) {
+                append(youtubeDefuserJs).append("\n;\n")
+            }
+            if (browseInterceptorJs.isNotEmpty()) {
+                append(browseInterceptorJs).append("\n;\n")
+            }
+            if (sponsorBlockJs.isNotEmpty()) {
+                append(sponsorBlockJs).append("\n;\n")
+            }
+            if (returnDislikeJs.isNotEmpty()) {
+                append(returnDislikeJs).append("\n;\n")
+            }
+            if (downloadButtonJs.isNotEmpty()) {
+                append(downloadButtonJs).append("\n;\n")
+            }
+
+            append("})();")
+        }
+    }
+
+    private fun appendSharedCssMounter(sb: StringBuilder, isBrowseMode: Boolean) {
+        sb.append("(function(){")
+        sb.append("var sheets=[")
+        var hasAny = false
+        if (injectBaseUxCssJs.isNotEmpty()) {
+            sb.append("{id:'__brave_base_ux_style',css:").append(quotedBaseUxCss).append(",ad:false}")
+            hasAny = true
+        }
+        if (injectCosmeticCssJs.isNotEmpty()) {
+            if (hasAny) sb.append(',')
+            sb.append("{id:'__brave_cosmetic_style',css:").append(quotedCosmeticCss).append(",ad:true}")
+            hasAny = true
+        }
+        if (!isBrowseMode && injectPlayerUiCssJs.isNotEmpty()) {
+            if (hasAny) sb.append(',')
+            sb.append("{id:'__brave_player_ui_style',css:").append(quotedPlayerUiCss).append(",ad:false}")
+        }
+        sb.append("];")
+        sb.append(
+            "function mountAll(){" +
+                "try{" +
+                "var target=document.head||document.documentElement;" +
+                "if(!target)return false;" +
+                "var adOn=!(window.__liteTube&&window.__liteTube.state&&window.__liteTube.state.settings&&window.__liteTube.state.settings.adblock===false);" +
+                "for(var i=0;i<sheets.length;i++){" +
+                "var s=sheets[i];" +
+                "if(!s.css||(s.ad&&!adOn))continue;" +
+                "var el=document.getElementById(s.id);" +
+                "if(!el){" +
+                "el=document.createElement('style');" +
+                "el.id=s.id;" +
+                "el.type='text/css';" +
+                "el.textContent=s.css;" +
+                "target.appendChild(el);" +
+                "}else if(document.head&&el.parentNode!==document.head){" +
+                "document.head.appendChild(el);" +
+                "}" +
+                "}" +
+                "return !!document.head;" +
+                "}catch(e){return false;}" +
+                "}" +
+                "if(!mountAll()&&window.MutationObserver){" +
+                "var root=document.documentElement||document;" +
+                "var obs=new MutationObserver(function(){" +
+                "if(document.head){obs.disconnect();mountAll();}" +
+                "else if(document.documentElement){mountAll();}" +
+                "});" +
+                "obs.observe(root,{childList:true});" +
+                "}" +
+                "})();"
+        )
     }
 
     private fun readAssetText(context: Context, path: String): String {
@@ -75,74 +177,50 @@ object WebAssetRepository {
         }
     }
 
+    internal fun quoteJsString(raw: String): String {
+        return JSONObject.quote(raw)
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+    }
+
     private fun buildTrustedCssInjector(
         styleId: String,
-        rawCss: String,
+        quotedCss: String,
         conditionalAdblock: Boolean
     ): String {
-        val encoded = Base64.encodeToString(rawCss.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val guard = if (conditionalAdblock) {
-            "if(window.__liteTube && window.__liteTube.state.settings.adblock === false) return true;"
+            "if(window.__liteTube&&window.__liteTube.state&&window.__liteTube.state.settings&&window.__liteTube.state.settings.adblock===false)return true;"
         } else {
             ""
         }
-        return """
-            (function() {
-                var decodedCss = null;
-                function getCssText() {
-                    if (decodedCss !== null) return decodedCss;
-                    var bin = window.atob('$encoded');
-                    var bytes = new Uint8Array(bin.length);
-                    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-                    decodedCss = (window.TextDecoder ? new TextDecoder('utf-8').decode(bytes) : bin);
-                    return decodedCss;
-                }
-                function mountStyle(moveToEnd) {
-                    try {
-                        $guard
-                        var target = document.head || document.documentElement;
-                        if (!target) return false;
-                        var style = document.getElementById('$styleId');
-                        if (!style) {
-                            style = document.createElement('style');
-                            style.id = '$styleId';
-                            style.type = 'text/css';
-                            style.textContent = getCssText();
-                        }
-                        if (style.parentNode !== target || (moveToEnd && style !== target.lastElementChild)) {
-                            target.appendChild(style);
-                        }
-                        return true;
-                    } catch (e) {
-                        return false;
-                    }
-                }
-                var mounted = mountStyle(!!document.head);
-                var obs = null;
-                if (!document.head && window.MutationObserver) {
-                    obs = new MutationObserver(function() {
-                        if (document.head) {
-                            obs.disconnect();
-                            obs = null;
-                            mountStyle(true);
-                        } else if (!mounted && document.documentElement) {
-                            mounted = mountStyle(false);
-                            obs.disconnect();
-                            obs.observe(document.documentElement, { childList: true });
-                        }
-                    });
-                    obs.observe(document.documentElement || document, { childList: true });
-                }
-                if (document.readyState === 'loading') {
-                    document.addEventListener('DOMContentLoaded', function() {
-                        if (obs) {
-                            obs.disconnect();
-                            obs = null;
-                        }
-                        mountStyle(true);
-                    }, { once: true });
-                }
-            })();
-        """.trimIndent()
+        return "(function(){" +
+            "var css=$quotedCss;" +
+            "function mountStyle(){" +
+            "try{" +
+            guard +
+            "var target=document.head||document.documentElement;" +
+            "if(!target)return false;" +
+            "var style=document.getElementById('$styleId');" +
+            "if(!style){" +
+            "style=document.createElement('style');" +
+            "style.id='$styleId';" +
+            "style.type='text/css';" +
+            "style.textContent=css;" +
+            "target.appendChild(style);" +
+            "}else if(document.head&&style.parentNode!==document.head){" +
+            "document.head.appendChild(style);" +
+            "}" +
+            "return !!document.head;" +
+            "}catch(e){return false;}" +
+            "}" +
+            "if(!mountStyle()&&window.MutationObserver){" +
+            "var root=document.documentElement||document;" +
+            "var obs=new MutationObserver(function(){" +
+            "if(document.head){obs.disconnect();mountStyle();}" +
+            "else if(document.documentElement){mountStyle();}" +
+            "});" +
+            "obs.observe(root,{childList:true});" +
+            "}" +
+            "})();"
     }
 }

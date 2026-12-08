@@ -75,26 +75,51 @@ html:not([data-brave-pip-mode]) ytm-related-chip-cloud-renderer {
     }
 }
 
-/* Tùy chỉnh độ mờ chế độ môi trường xung quanh (Ambient Mode) */
-html:not([data-brave-pip-mode]) ytm-cinematic-container-renderer:has(canvas),
-html:not([data-brave-pip-mode]) ytm-cinematic-container-renderer div:has(canvas),
-html:not([data-brave-pip-mode]) #cinematics:has(canvas),
-html:not([data-brave-pip-mode]) #cinematics-container:has(canvas),
-html:not([data-brave-pip-mode]) .cinematics-container:has(canvas),
-html:not([data-brave-pip-mode]) .player-cinematics-container:has(canvas) {
+/* Disable ambient mode completely when ambientBlur == 0 or while collapsed in MiniPlayer */
+html[data-litetube-ambient="off"] ytm-cinematic-container-renderer,
+html[data-litetube-ambient="off"] #cinematics,
+html[data-litetube-ambient="off"] #cinematics-container,
+html[data-litetube-ambient="off"] .cinematics-container,
+html[data-litetube-ambient="off"] .player-cinematics-container,
+html[data-litetube-ambient="off"] canvas.html5-cinematic-canvas,
+html[data-litetube-mini="1"] ytm-cinematic-container-renderer,
+html[data-litetube-mini="1"] #cinematics,
+html[data-litetube-mini="1"] #cinematics-container,
+html[data-litetube-mini="1"] .cinematics-container,
+html[data-litetube-mini="1"] .player-cinematics-container,
+html[data-litetube-mini="1"] canvas.html5-cinematic-canvas {
+    display: none !important;
+    visibility: hidden !important;
     filter: none !important;
     -webkit-filter: none !important;
 }
 
-html:not([data-brave-pip-mode]) ytm-cinematic-container-renderer canvas,
-html:not([data-brave-pip-mode]) ytm-cinematic-container-renderer:not(:has(canvas)),
-html:not([data-brave-pip-mode]) #cinematics canvas,
-html:not([data-brave-pip-mode]) #cinematics-container canvas,
-html:not([data-brave-pip-mode]) .cinematics-container canvas,
-html:not([data-brave-pip-mode]) .player-cinematics-container canvas,
-html:not([data-brave-pip-mode]) canvas.html5-cinematic-canvas,
-html:not([data-brave-pip-mode]) [class*="cinematic" i] canvas,
-html:not([data-brave-pip-mode]) [class*="ambient" i] canvas {
-    filter: blur(var(--lt-ambient-blur, 50px)) !important;
-    -webkit-filter: blur(var(--lt-ambient-blur, 50px)) !important;
+/* Skip painting below-player watch feed while collapsed into 104x58dp MiniPlayer */
+html[data-litetube-mini="1"] ytm-watch-next-secondary-results-renderer,
+html[data-litetube-mini="1"] ytm-comments-entry-point-header-renderer,
+html[data-litetube-mini="1"] ytm-item-section-renderer,
+html[data-litetube-mini="1"] ytm-related-chip-cloud-renderer {
+    visibility: hidden !important;
+    content-visibility: hidden !important;
+    pointer-events: none !important;
+}
+
+/* Ambient Mode blur (WebView < 105 compatible, no wildcard class scans) */
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) ytm-cinematic-container-renderer,
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) #cinematics,
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) #cinematics-container,
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) .cinematics-container,
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) .player-cinematics-container {
+    filter: none !important;
+    -webkit-filter: none !important;
+}
+
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) ytm-cinematic-container-renderer canvas,
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) #cinematics canvas,
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) #cinematics-container canvas,
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) .cinematics-container canvas,
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) .player-cinematics-container canvas,
+html:not([data-brave-pip-mode]):not([data-litetube-ambient="off"]):not([data-litetube-mini="1"]) canvas.html5-cinematic-canvas {
+    filter: blur(var(--lt-ambient-blur, 25px)) !important;
+    -webkit-filter: blur(var(--lt-ambient-blur, 25px)) !important;
 }

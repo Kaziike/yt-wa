@@ -1,169 +1,66 @@
 ﻿# Hướng Dẫn Scriptlets & Bộ Lọc Web (Scriptlets & Filters Guide)
 
-Tài liệu này phân tích chi tiết cơ chế hoạt động của các thành phần Web Shields và Scriptlets được nạp vào Chromium Web Engine của ứng dụng **LiteTube**.
+Tài liệu này mô tả cơ chế hoạt động của 7 file JavaScript Scriptlets, 3 file CSS, danh sách `blocked_domains.txt` và cách đóng gói `DOCUMENT_START` trong **LiteTube**.
 
 ---
 
-## 1. `pip_controller.js` (Bộ Điều Khiển PiP & Micro-Seek Re-render Kick)
+## 1. Cơ Chế Đóng Gói `DOCUMENT_START` & Quy Tắc Chung
 
-- **Vị trí file:** `app/src/main/assets/scriptlets/pip_controller.js`
-- **Mục tiêu:** Cô lập tuyệt đối thẻ video trong DOM khi chuyển sang cửa sổ PiP, loại bỏ 100% các thành phần rác (header, nút mở app, gợi ý, danh sách phát), đồng thời duy trì phát liên tục không bị kẹt nút Play/Pause khi thoát/vào PiP.
-
-### A. Cơ chế Cô Lập DOM (DOM Isolation)
-Khi kích hoạt PiP (`enter()`), script gán các thuộc tính đặc biệt vào DOM:
-1. Thẻ `<html>`: Nhận thuộc tính `data-brave-pip-mode="on"`.
-2. Thẻ `<video>` đang phát: Nhận thuộc tính `data-brave-pip-role="video"`.
-3. Toàn bộ chuỗi thẻ cha từ `<video>` lên tới `<body>`: Nhận `data-brave-pip-role="ancestor"`.
-
-Luật CSS cô lập được áp dụng:
-```css
-/* 1. Ẩn toàn bộ các thẻ KHÔNG có thuộc tính role */
-html[data-brave-pip-mode] body *:not([data-brave-pip-role]) {
-    display: none !important;
-    visibility: hidden !important;
-    opacity: 0 !important;
-    pointer-events: none !important;
-}
-
-/* 2. Đưa chuỗi thẻ cha thành trong suốt, phủ kín màn hình và gỡ bỏ containment */
-html[data-brave-pip-mode] [data-brave-pip-role="ancestor"] {
-    display: block !important;
-    visibility: visible !important;
-    position: fixed !important;
-    top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
-    width: 100vw !important; height: 100vh !important;
-    background: transparent !important;
-    transform: none !important;
-    filter: none !important;
-    contain: none !important;
-}
-
-/* 3. Thẻ video chính chiếm trọn vẹn 100% khung hình */
-html[data-brave-pip-mode] video[data-brave-pip-role="video"] {
-    display: block !important;
-    position: fixed !important;
-    top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
-    width: 100vw !important; height: 100vh !important;
-    object-fit: contain !important;
-    background: #000 !important;
-    z-index: 2147483647 !important;
-}
-```
-
-### B. Đồng Bộ Trạng Thái Trình Phát & Cờ Bảo Vệ Phát (`yt_core_bridge.js` + `pip_controller.js`)
-- **`window.__liteTube.state.protectPlayUntil`:** Khi chuyển đổi giữa PiP và ứng dụng đầy đủ, YouTube thường kích hoạt kiểm tra kích thước nhỏ (`PLAYER_VIEW_TOO_SMALL`) làm dừng video ngầm. Cờ thời gian này vô hiệu hóa lệnh auto-pause trong giai đoạn chuyển tiếp.
-- **`resyncPlayerState()` & `wakePlayerControls()`:**
-  ```javascript
-  core.wakePlayerControls(); // Gọi player.wakeUpControls(), updateDimensions() & bắn sự kiện resize
-  ```
-  Đồng bộ trạng thái nội bộ `getPlayerState()` của YouTube Player API với trạng thái thực của thẻ `<video>`, triệt tiêu hoàn toàn lỗi kẹt nút Play/Pause hoặc xoay vòng loading khi phóng to lại ứng dụng.
+Toàn bộ scriptlets và CSS không còn được đăng ký rời rạc qua 21 lần gọi `addDocumentStartJavaScript`. Thay vào đó, `WebAssetRepository.buildDocumentStartBundle(isBrowseMode, settingsJson)` kết hợp chúng thành **1 gói JavaScript duy nhất mỗi WebView**:
+1. **Subframe Guard toàn cục:** Toàn bộ gói (và từng scriptlet khi chạy độc lập) kiểm tra `if (window !== window.top) return;` để không bao giờ can thiệp vào iframe OAuth, reCAPTCHA hoặc nhúng ngoài.
+2. **Tiêm CSS không dùng Base64, tuân thủ Trusted Types CSP:** `WebAssetRepository.quoteJsString()` thoát chuỗi CSS bằng `JSONObject.quote()` + escape `U+2028`/`U+2029` rồi gắn vào một phần tử `<style>` chung qua `style.textContent` (tuyệt đối không dùng `innerHTML`, `eval`, `atob` hay `TextDecoder`).
+3. **Đường dự phòng WebView `< 89`:** Được bọc bởi điều kiện `if(!window.__liteTube){...}` tránh tiêm lặp hai lần.
+4. **Kiểm thử tự động trên Node.js:** Toàn bộ 7 scriptlets và 3 CSS được xác minh bởi `node --check` và 12 bài kiểm thử hành vi trong `scripts/test-scriptlets.mjs`.
 
 ---
 
-## 2. `browseWatchInterceptorJs` (Bộ Chặn SPA Watch Router)
+## 2. 7 Scriptlets Trong `app/src/main/assets/scriptlets/`
 
-- **Vị trí tích hợp:** Khai báo trực tiếp trong `AppWebViewClient.kt` (chỉ chạy khi `isBrowseMode == true`).
-- **Mục tiêu:** Chặn router nội bộ của YouTube Mobile Web (`m.youtube.com`) tự ý điều hướng trang chủ khi người dùng chạm vào video, chuyển URL video sang Native để mở trên `playerPanel`.
+### A. `yt_core_bridge.js` (Lõi State Machine, Cầu Nối IPC & Điều Khiển SPA)
+- **`core.bridge`:** Định tuyến thống nhất mọi lời gọi web $\rightarrow$ native sang `window.__ltNative.postMessage(JSON.stringify(...))` (theo đúng 7 lược đồ JSON của `WebBridge`) và tự động fallback sang `window.AndroidBridge` nếu WebView không có `WebMessageListener`.
+- **Chuyển video & Quản lý tài nguyên Player:**
+  - `core.navigateWatch(relPath)`: kích hoạt chuyển video SPA bên trong `ytm-app` (`'spa:ok' | 'spa:fallback'`).
+  - `core.stopAndReleaseMedia()`: tạm dừng và xả bộ đệm `<video>` sạch sẽ khi đóng MiniPlayer (phục vụ chế độ warm-keep).
+  - `core.setMiniMode(isMini)`: bật/tắt thuộc tính `html[data-litetube-mini="1"]` giúp `player_ui.css` ẩn danh sách đề xuất bên dưới trình phát khi đang thu nhỏ.
+  - Quản lý Ambient Blur: khi `ambientBlur <= 0`, gắn `html[data-litetube-ambient="off"]` để tắt hoàn toàn lớp blur/canvas.
+- **Tối ưu hiệu năng & chống bão IPC:** Cache `getMainVideo()` bằng `getElementsByTagName`, trích xuất `videoId` bằng regex (không cấp phát `new URL()`), triệt tiêu bão đồng bộ 1Hz từ `syncMediaState` (chỉ gửi khi đổi trạng thái, lệch vị trí `>= 3.5s` hoặc heartbeat `15s`), tiết lưu sự kiện `resize` trong `wakePlayerControls()`, và bảo toàn `allowPauseUntil` khi chuyển `setMode('FOREGROUND')` lúc người dùng đang chủ động tạm dừng.
 
-### Cơ chế hoạt động:
-1. **Lưới 1 - Capture Phase Click Interceptor:**
-   Lắng nghe sự kiện `click` trên `document` với `useCapture = true`:
-   ```javascript
-   var anchor = el.closest ? el.closest('a') : null;
-   if (anchor && anchor.href && isWatchUrl(anchor.href)) {
-       e.preventDefault();
-       e.stopPropagation();
-       e.stopImmediatePropagation();
-       dispatchWatchUrl(anchor.href);
-       return false;
-   }
-   ```
-2. **Lưới 2 - Hook History API:**
-   Ghi đè `history.pushState` và `history.replaceState`. Nếu URL chứa `/watch` và không chứa `/shorts/`:
-   ```javascript
-   if (url && isWatchUrl(String(url))) {
-       if (dispatchWatchUrl(String(url))) return;
-   }
-   ```
-3. **Lưới 3 - Lắng nghe sự kiện Polymer `yt-navigate`:** Bắt sự kiện chuyển trang nội bộ của web components.
+### B. `youtube_defuser.js` (Gọt InnerTube API, Vượt SSAI & Bảo Vệ Phát)
+- **Tẩy sạch JSON InnerTube:** Làm sạch các trường `adPlacements`, `adSlots`, `playerAds`, `adBreakHeartbeatParams` trên `JSON.parse`, `window.ytInitialPlayerResponse` và `window.fetch` (`/youtubei/v1/player`).
+- **Khắc chế SSAI theo hướng sự kiện (Fast-path):** Ngắt `playerClassObserver` cũ trước khi gắn lại để chống rò rỉ; chỉ kích hoạt tua nhanh 16x + Mute + click skip (tìm cục bộ trong `#movie_player`) khi phát hiện lớp quảng cáo thực sự (`.ad-showing` / `.ad-interrupting`), bỏ qua hoàn toàn các thay đổi class autohide/buffering thông thường; tự đặt lại trạng thái khi `yt-navigate-start`.
+- **Sửa lỗi chặn nút Pause thật:** Không còn dùng `e.isTrusted` dễ nhầm lẫn với lệnh tạm dừng theo chương trình (từ PiP/Notification/nút web); sử dụng cửa sổ chạm gần nhất (`passive pointerdown`) kết hợp `allowPauseUntil` và giới hạn ghi đè `HTMLMediaElement.prototype.pause` duy nhất trên thẻ `<video>` chính.
 
----
+### C. `pip_controller.js` (Cô Lập DOM PiP & Đồng Bộ Trạng Thái)
+- Cô lập tuyệt đối thẻ `<video>` bằng `html[data-brave-pip-mode="on"]` và chuỗi `[data-brave-pip-role="ancestor" | "video"]`.
+- Xử lý sự kiện `resize` bằng listener `passive` tiết lưu theo `requestAnimationFrame`.
+- Bổ sung `dismissAndStop()` (gọi khi người dùng bấm `[✕]` trên cửa sổ PiP để dừng hẳn thay vì chuyển sang nghe nền), dọn sạch hẹn giờ cũ trong `previous()`, cắt gọn danh sách timer đã chạy và giảm các lệnh `wakePlayerControls()` dư thừa lúc thoát PiP.
 
-## 3. `selectSiteSettingsScriptletJs` (Tích Hợp Cài Đặt Vào Trang `select_site`)
+### D. `browse_interceptor.js` (Chặn SPA `/watch`, Preconnect & Mục `select_site`)
+- Chỉ chạy trên tầng Browse (`isBrowseMode = true`).
+- **Chặn `/watch` không cướp click nhầm:** Bắt click Capture Phase và hook `history.pushState`/`replaceState`; loại bỏ hoàn toàn bộ chọn rộng `ytm-item-section-renderer`, **không bao giờ** chặn liên kết không phải `/watch`, `<button>`, nút menu 3 chấm (`...`) hay thẻ Shorts.
+- Chỉ chèn 3 thẻ preconnect CDN khi cờ `__liteTubeIsBrowse` bật.
+- Khi ở trang `m.youtube.com/select_site`, chèn mục *"Cài đặt LiteTube"* gọi `core.bridge.openSettings()` và loại bỏ phép đọc `offsetHeight` gây forced synchronous layout trong `selectSiteObserver`, kèm debounce hẹn giờ điều hướng.
 
-- **Vị trí tích hợp:** Khai báo trong `AppWebViewClient.kt`.
-- **Mục tiêu:** Nhét mục "Cài đặt LiteTube" vào đầu danh sách cài đặt của YouTube tại `https://m.youtube.com/select_site` mà không làm thay đổi thanh công cụ mặc định của YouTube.
-- **Cơ chế:**
-  - Giám sát DOM bằng `MutationObserver` khi URL khớp `select_site`.
-  - Tạo phần tử HTML hàng danh sách có biểu tượng bánh răng SVG và nhãn "Cài đặt LiteTube".
-  - Khi người dùng chạm vào, gọi `window.AndroidBridge.openSettings()` để mở `BottomSheetDialog` Native.
+### E. `sponsorblock.js` (Tự Động Tua Phân Đoạn Tài Trợ)
+- Dùng bản đồ không prototype `Object.create(null)` cho `skippedAt` và `undoneUuids` (chống prototype pollution).
+- Gọi `core.bridge.fetchSponsorSegments(videoId)`; đặt đường thoát nhanh (`fast-path`) cho `timeupdate` và các trang không có media trên tầng Browse; đặt lại sạch trên `yt-navigate-start`.
+- So sánh khóa thay đổi (`lastMarkersKey`) trước khi vẽ lại vạch màu tiến trình (`renderMarkers()`); gắn thông báo nổi kèm nút **Hoàn tác** vào đúng `document.fullscreenElement` khi đang xem toàn màn hình.
 
----
+### F. `return_dislike.js` (Hiện Lại Số Dislike & Thanh Tỷ Lệ)
+- Gọi `core.bridge.fetchDislikeCount(videoId)` và nhận kết quả qua `window.__liteTubeRyd.onVotes(videoId, stats)`.
+- **Mở khóa khi lỗi mạng:** Khi native trả `null`, mở khóa ngay `requestedVideoId` để lần kiểm tra sau có thể thử lại thay vì kẹt vĩnh viễn.
+- Tiết lưu `MutationObserver` ở mức 150ms, giới hạn phạm vi trong gốc watch/app với trần 8 giây, bổ sung kiểm tra hydration 400ms/1200ms, reset trên `yt-navigate-start` và cache kết quả nhận diện ngôn ngữ (Việt/Anh).
 
-## 4. `youtube_defuser.js` (Bẻ Khóa Quảng Cáo & Chống Tự Dừng)
-
-- **Vị trí file:** `app/src/main/assets/scriptlets/youtube_defuser.js`
-- **Mục tiêu:** Xử lý triệt để quảng cáo InnerTube API, tua quảng cáo ghép luồng SSAI và duy trì âm thanh khi ẩn trang.
-
-### A. Tẩy sạch dữ liệu quảng cáo InnerTube API
-1. **Gọt sạch JSON Response:** Hàm `sanitizePlayerObj(obj)` loại bỏ các thuộc tính chứa thông tin quảng cáo:
-   - `adPlacements`, `adSlots`, `playerAds`, `adBreakHeartbeatParams`.
-2. **Ghi đè `JSON.parse`:** Bất kỳ chuỗi JSON nào được ứng dụng web parse đều đi qua bộ lọc làm sạch trước khi trả về.
-3. **Proxy `window.ytInitialPlayerResponse`:** Thiết lập getter/setter để đảm bảo dữ liệu khởi tạo video luôn ở trạng thái sạch.
-4. **Proxy `window.fetch`:** Chặn các request tới `/youtubei/v1/player`, clone response và thay thế body bằng JSON đã được tẩy sạch quảng cáo.
-
-### B. Khắc chế quảng cáo ghép luồng (SSAI - Server-Side Ad Insertion)
-Vòng lặp giám sát 150ms:
-```javascript
-const adShowingElement = document.querySelector('.ad-showing, .ad-interrupting, .video-ads, [class*="ytp-ad-player-overlay"]');
-if (adShowingElement && video) {
-    video.muted = true;
-    video.playbackRate = 16.0; // Tua tốc độ tối đa
-    if (isFinite(video.duration) && video.duration > 0) {
-        video.currentTime = video.duration; // Nhảy ngay đến cuối
-    }
-    document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern').forEach(btn => btn.click());
-}
-```
+### G. `download_button.js` (Tích Hợp Nút Tải Video Xuống)
+- Loại bỏ hoàn toàn listener `touchstart` không `passive` (tránh làm khựng cuộn trang); dùng `pointerdown` với `{ passive: true }` có khử trùng lặp.
+- Chặn click vào nút Download mặc định của YouTube (Premium prompt) và chuyển sang `core.bridge.requestDownload(videoId, title, channel)`.
+- Chỉ kích hoạt theo dõi mở menu overflow đối với nút trên thanh thao tác video (không bao giờ theo dõi nút Đăng ký, Bình luận hay Chip lọc); loại bỏ `class`/`style` khỏi `attributeFilter` của `menuObserver` (tự dừng sau 2 giây và dọn dẹp khi chuyển trang) và không dùng `innerHTML`.
 
 ---
 
-## 5. `cosmetic_rules.css` (Làm Sạch Giao Diện)
+## 3. Bộ Lọc CSS & Danh Sách Đen (`app/src/main/assets/filters/`)
 
-- **Vị trí file:** `app/src/main/assets/filters/cosmetic_rules.css`
-- **Mục tiêu:** Ẩn toàn bộ các thành phần quảng cáo dạng thẻ hiển thị, banner ứng dụng và tối ưu độ mượt.
-- **Tiêm an toàn:** Mã hóa Base64 và gán qua `style.textContent` tuân thủ Content Security Policy (Trusted Types) của YouTube.
-
----
-
-## 6. `blocked_domains.txt` (Danh Sách Đen Domain)
-
-- **Vị trí file:** `app/src/main/assets/filters/blocked_domains.txt`
-- **Cấu trúc:** Mỗi dòng là một tên miền hoặc endpoint cần chặn tầng mạng. Tra cứu trong thời gian $O(k)$ tại `AdBlockEngine.kt`.
-
----
-
-## 7. `sponsorblock.js` (Tự Động Tua Phân Đoạn Tài Trợ)
-
-- **Vị trí file:** `app/src/main/assets/scriptlets/sponsorblock.js`
-- **Cơ chế:** Khi phát hiện `videoId` mới (hoặc chuyển video SPA/Shorts), gọi `window.AndroidBridge.fetchSponsorSegments(videoId)`. Khi `SponsorBlockClient` trả phân đoạn qua `window.__liteTubeSponsor.onSegments(...)`:
-  - Vẽ vạch màu theo từng danh mục (`sponsor`, `selfpromo`, `interaction`, `intro`, `outro`, `preview`, `music_offtopic`) lên thanh tiến trình video.
-  - Theo dõi sự kiện `timeupdate` (event-driven, tự tránh lúc đang chạy quảng cáo SSAI), tự động tua tới cuối phân đoạn và hiển thị thông báo nổi TrustedHTML-safe kèm nút **Hoàn tác** để tua ngược lại và không tua lại phân đoạn đó trong phiên xem.
-
----
-
-## 8. `return_dislike.js` (Hiện Lại Số Lượt Dislike)
-
-- **Vị trí file:** `app/src/main/assets/scriptlets/return_dislike.js`
-- **Cơ chế:** Gọi `window.AndroidBridge.fetchDislikeCount(videoId)` và nhận dữ liệu tại `window.__liteTubeRyd.onVotes(...)`.
-  - Hỗ trợ nhiều biến thể DOM của `m.youtube.com` (`dislike-button-view-model`, `segmented-like-dislike-button-view-model`, `yt-spec-button-shape-next--segmented-end`) trên cả trang Watch lẫn Shorts.
-  - Định dạng số gọn theo ngôn ngữ (`1,2 N`, `1,5 Tr` cho tiếng Việt; `1.2K`, `1.5M` cho tiếng Anh), cập nhật lạc quan khi bấm nút Dislike và vẽ thanh tỷ lệ Like/Dislike 2px phía dưới cụm nút.
-
----
-
-## 9. `download_button.js` (Nút Tải Video Xuống)
-
-- **Vị trí file:** `app/src/main/assets/scriptlets/download_button.js`
-- **Cơ chế:**
-  - Chặn sự kiện click ở Capture Phase trên nút "Download / Tải xuống" mặc định của YouTube (trên thanh thao tác hoặc trong menu) để chuyển hướng sang trình tải native thay vì hộp thoại YouTube Premium.
-  - Khi người dùng chạm nút **`...`** trên thanh thao tác video (`.ytCompactifyVideoActionBarViewModelActionButtons` / `ytm-slim-video-action-bar-renderer`), tự động nhận diện menu bottom sheet vừa mở (ưu tiên `.ytSpecBottomSheetLayoutContentWrapper`, hỗ trợ cả `bottom-sheet-container` / `yt-list-view-model` và `ytm-bottom-sheet-renderer` / `ytm-menu-item`) và chèn mục **"Tải xuống"** (kèm icon tải, đồng bộ giao diện tối/sáng, không dùng `innerHTML`) vào đầu danh sách; khi chạm sẽ đóng sheet YouTube và gọi `window.AndroidBridge.requestDownload(videoId, title, channel)`. Trên YouTube Shorts giữ nút tròn tải xuống ở thanh thao tác bên phải.
+- **`player_ui.css`:** Loại bỏ hoàn toàn bộ chọn `:has()` và wildcard `[class*="..."]` (tương thích WebView `< 105`); hạ giá trị blur dự phòng xuống `25px`; bổ sung quy tắc `html[data-litetube-ambient="off"]` (tắt canvas/blur) và `html[data-litetube-mini="1"]` (ẩn danh sách phía dưới trình phát bằng `content-visibility: hidden` & `visibility: hidden` để giảm tải GPU khi đang ở MiniPlayer).
+- **`cosmetic_rules.css`:** Loại bỏ các bộ chọn rộng tốn kém như `[class*="open-app-button" i]` và `div[class*="ad-display"]`; giới hạn quy tắc `aria-label` promo trong header/topbar/pivot; tắt `backdrop-filter` trên các lớp bottom sheet nặng (`.ytSpecBottomSheetLayoutContentWrapper`, `bottom-sheet-container`, `yt-sheet-view-model`, `.ytSpecBottomSheetLayoutScrim`). **Bất biến quan trọng:** Tuyệt đối không ẩn `.ad-showing` hay `.ad-interrupting`.
+- **`base_ux.css`:** Thay thế bộ chọn 9 thẻ cho `-webkit-tap-highlight-color` bằng quy tắc kế thừa trên `html`; thu hẹp quy tắc lớp phủ unmute vào đúng `#movie_player` và `#player-container-id`.
+- **`blocked_domains.txt`:** Chứa danh sách domain và quy tắc `domain/path` quảng cáo/telemetry được `AdBlockEngine` nạp 1 lần vào `RuleSnapshot` bất biến.

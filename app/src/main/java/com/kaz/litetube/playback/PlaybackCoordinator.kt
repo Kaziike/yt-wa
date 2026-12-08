@@ -13,11 +13,12 @@ import com.kaz.litetube.network.WebAssetRepository
 import com.kaz.litetube.service.MediaService
 import com.kaz.litetube.settings.AppSettings
 import com.kaz.litetube.view.KeepAliveWebView
+import kotlin.math.abs
 
 class PlaybackCoordinator(
     context: Context,
-    private val browseWebView: KeepAliveWebView,
-    private val playerWebView: KeepAliveWebView,
+    private val browseWebViewProvider: () -> KeepAliveWebView?,
+    private val playerWebViewProvider: () -> KeepAliveWebView?,
     private val isPlayerLayerActive: () -> Boolean,
     private val isInPipMode: () -> Boolean,
     private val onStateChanged: (PlaybackState, Boolean) -> Unit
@@ -26,6 +27,9 @@ class PlaybackCoordinator(
     companion object {
         private const val TAG = "PlaybackCoordinator"
         private const val COMMAND_LOCK_MS = 1400L
+        private const val VIDEO_FENCE_MS = 2500L
+        private const val SERVICE_POS_DRIFT_MS = 3500L
+        private const val SERVICE_HEARTBEAT_MS = 15_000L
     }
 
     private val appContext: Context = context.applicationContext
@@ -39,12 +43,24 @@ class PlaybackCoordinator(
     private var commandLockUntilMs = 0L
     private var commandTargetPlaying = false
 
+    private var previousFencedVideoId = ""
+    private var fencingTargetVideoId = ""
+    private var fenceUntilMs = 0L
+
+    private var lastServicePushElapsedMs = 0L
+    private var lastServicePlaying: Boolean? = null
+    private var lastServiceVideoId: String? = null
+    private var lastServiceTitle: String? = null
+    private var lastServiceChannel: String? = null
+    private var lastServiceDurationMs: Long = Long.MIN_VALUE
+    private var lastServicePositionMs: Long = 0L
+
     init {
         MediaService.commandListener = this
     }
 
-    private fun activeWebView(): KeepAliveWebView =
-        if (isPlayerLayerActive()) playerWebView else browseWebView
+    private fun activeWebView(): KeepAliveWebView? =
+        if (isPlayerLayerActive()) playerWebViewProvider() else browseWebViewProvider()
 
     fun resetForNewVideo(watchUrl: String) {
         silenceBrowseWebView()
@@ -52,6 +68,15 @@ class PlaybackCoordinator(
         if (vid.isNotEmpty() && vid == state.videoId && isPlayerLayerActive()) {
             return
         }
+        val oldVid = state.videoId
+        if (oldVid.isNotEmpty() && oldVid != vid) {
+            previousFencedVideoId = oldVid
+            fencingTargetVideoId = vid
+            fenceUntilMs = SystemClock.elapsedRealtime() + VIDEO_FENCE_MS
+        } else {
+            clearVideoFence()
+        }
+
         commandLockUntilMs = 0L
         val prevRatio = state.aspectRatio
         state = PlaybackState(
@@ -65,10 +90,44 @@ class PlaybackCoordinator(
         )
         syncWebViewKeepAlive()
         onStateChanged(state, true)
+        if (isMediaServiceActive) {
+            updateMediaService(force = true)
+        }
+    }
+
+    fun onPlayerNavigated(url: String?) {
+        val navVid = UrlUtils.extractVideoId(url)
+        if (navVid.isEmpty()) return
+
+        if (fencingTargetVideoId.isNotEmpty() && navVid == fencingTargetVideoId) {
+            clearVideoFence()
+            return
+        }
+
+        if (navVid != state.videoId) {
+            if (state.videoId.isNotEmpty()) {
+                previousFencedVideoId = state.videoId
+                fencingTargetVideoId = navVid
+                fenceUntilMs = SystemClock.elapsedRealtime() + VIDEO_FENCE_MS
+            }
+            commandLockUntilMs = 0L
+            state = state.copy(
+                videoId = navVid,
+                title = "LiteTube",
+                channel = "",
+                positionMs = 0L,
+                durationMs = -1L
+            )
+            onStateChanged(state, false)
+            if (isMediaServiceActive) {
+                updateMediaService(force = true)
+            }
+        }
     }
 
     fun resetOnPlayerClosed() {
         val wasPlaying = state.isPlaying
+        clearVideoFence()
         commandLockUntilMs = 0L
         state = PlaybackState()
         stopMediaService()
@@ -77,7 +136,9 @@ class PlaybackCoordinator(
     }
 
     fun silenceBrowseWebView() {
-        browseWebView.evaluateJavascript(
+        val browse = browseWebViewProvider() ?: return
+        if (!UrlUtils.isYouTubeUrl(browse.url)) return
+        browse.evaluateJavascript(
             "(function(){try{if(window.__bravePip)window.__bravePip.pause();" +
                 "else document.querySelectorAll('video').forEach(function(v){v.pause();});}catch(e){}})();",
             null
@@ -85,11 +146,28 @@ class PlaybackCoordinator(
     }
 
     fun runPipCommand(callExpr: String, onResult: ((String?) -> Unit)? = null) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { runPipCommand(callExpr, onResult) }
+            return
+        }
         val target = activeWebView()
+        if (target == null) {
+            onResult?.invoke("pip:no-view")
+            return
+        }
+        if (!UrlUtils.isYouTubeUrl(target.url)) {
+            onResult?.invoke("pip:non-youtube")
+            return
+        }
+
         val fastScript = "(function(){try{return window.__bravePip?String(window.__bravePip.$callExpr):'pip:missing';}catch(e){return 'pip:error:'+e;}})();"
         target.evaluateJavascript(fastScript) { result ->
             val unquoted = result?.trim()?.trim('"') ?: ""
             if (unquoted == "pip:missing") {
+                if (!UrlUtils.isYouTubeUrl(target.url)) {
+                    onResult?.invoke("pip:non-youtube")
+                    return@evaluateJavascript
+                }
                 val recoveryScript = buildString {
                     append(WebAssetRepository.coreBridgeJs)
                     append('\n')
@@ -122,6 +200,24 @@ class PlaybackCoordinator(
         if (!accept) return
 
         val now = SystemClock.elapsedRealtime()
+        val trimmedVid = videoId.trim()
+        val validatedIncomingVid = if (UrlUtils.isValidVideoId(trimmedVid)) trimmedVid else ""
+        val cleanVid = validatedIncomingVid.ifEmpty {
+            if (fromPlayer) UrlUtils.extractVideoId(playerWebViewProvider()?.url) else state.videoId
+        }
+
+        // Fence out stale onMediaState events still arriving from the previous video during transitions
+        if (now < fenceUntilMs &&
+            previousFencedVideoId.isNotEmpty() &&
+            cleanVid == previousFencedVideoId &&
+            cleanVid != fencingTargetVideoId
+        ) {
+            return
+        }
+        if (fencingTargetVideoId.isNotEmpty() && cleanVid == fencingTargetVideoId) {
+            clearVideoFence()
+        }
+
         val locked = now < commandLockUntilMs
         val effectivePlaying = if (locked && playing != commandTargetPlaying) {
             commandTargetPlaying
@@ -133,17 +229,21 @@ class PlaybackCoordinator(
         }
 
         val prev = state
+        val videoChanged = cleanVid.isNotEmpty() && cleanVid != prev.videoId
         val playingChanged = effectivePlaying != prev.isPlaying
 
-        val cleanVid = videoId.trim().ifEmpty {
-            if (fromPlayer) UrlUtils.extractVideoId(playerWebView.url) else prev.videoId
-        }
         val cleanTitle = title.trim().let {
-            if (it.isNotEmpty() && it != "LiteTube" && it != "YouTube") it else prev.title
+            if (it.isNotEmpty() && it != "LiteTube" && it != "YouTube") {
+                it
+            } else if (videoChanged) {
+                "LiteTube"
+            } else {
+                prev.title
+            }
         }
-        val cleanChannel = channel.trim().ifEmpty { prev.channel }
-        val newPos = if (posMs >= 0L) posMs else prev.positionMs
-        val newDur = if (durMs > 0L) durMs else prev.durationMs
+        val cleanChannel = channel.trim().ifEmpty { if (videoChanged) "" else prev.channel }
+        val newPos = if (posMs >= 0L) posMs else if (videoChanged) 0L else prev.positionMs
+        val newDur = if (durMs > 0L) durMs else if (videoChanged) -1L else prev.durationMs
         val newRatio = if (videoWidth > 0 && videoHeight > 0) {
             Rational(videoWidth, videoHeight)
         } else {
@@ -169,7 +269,17 @@ class PlaybackCoordinator(
         if (!isMediaServiceActive && isInPipMode() && (effectivePlaying || isPlayerLayerActive())) {
             startMediaService()
         } else if (isMediaServiceActive) {
-            updateMediaService()
+            updateMediaService(force = playingChanged || videoChanged)
+        }
+    }
+
+    fun onActivityPaused() {
+        // Pre-start MediaService while Activity is still foreground-eligible on Android 12-15 / MagicOS
+        if (isInPipMode()) return
+        val bgEnabled = AppSettings.isBackgroundPlayEnabled(appContext)
+        if (bgEnabled && state.isPlaying && !isMediaServiceActive) {
+            startMediaService()
+            syncWebViewKeepAlive()
         }
     }
 
@@ -187,7 +297,11 @@ class PlaybackCoordinator(
         isAppInBackground = true
         runPipCommand("setBackground(true)")
         if (keepAudioAlive && state.isPlaying) {
-            startMediaService()
+            if (!isMediaServiceActive) {
+                startMediaService()
+            } else {
+                updateMediaService(force = true)
+            }
         } else if (!keepAudioAlive) {
             stopMediaService()
         }
@@ -199,7 +313,7 @@ class PlaybackCoordinator(
         if (!isMediaServiceActive && (state.isPlaying || isPlayerLayerActive())) {
             startMediaService()
         } else if (isMediaServiceActive) {
-            updateMediaService()
+            updateMediaService(force = true)
         }
         syncWebViewKeepAlive()
     }
@@ -223,8 +337,7 @@ class PlaybackCoordinator(
     fun onPipDismissedAndStop() {
         commandTargetPlaying = false
         commandLockUntilMs = SystemClock.elapsedRealtime() + COMMAND_LOCK_MS
-        runPipCommand("pause()")
-        runPipCommand("exit()")
+        runPipCommand("dismissAndStop()")
         val changed = state.isPlaying
         state = state.copy(isPlaying = false)
         stopMediaService()
@@ -240,7 +353,7 @@ class PlaybackCoordinator(
         runPipCommand("play()")
         syncWebViewKeepAlive()
         onStateChanged(state, changed)
-        updateMediaService()
+        updateMediaService(force = true)
     }
 
     fun pause() {
@@ -251,7 +364,7 @@ class PlaybackCoordinator(
         runPipCommand("pause()")
         syncWebViewKeepAlive()
         onStateChanged(state, changed)
-        updateMediaService()
+        updateMediaService(force = true)
     }
 
     fun togglePlayPause() {
@@ -266,13 +379,13 @@ class PlaybackCoordinator(
         val keepPlayerAlive = playerActive && (pip || (bgEnabled && state.isPlaying))
         val keepBrowseAlive = !playerActive && (pip || (bgEnabled && state.isPlaying))
 
-        playerWebView.updateKeepAlive(keepPlayerAlive)
-        browseWebView.updateKeepAlive(keepBrowseAlive)
+        playerWebViewProvider()?.updateKeepAlive(keepPlayerAlive)
+        browseWebViewProvider()?.updateKeepAlive(keepBrowseAlive)
     }
 
     fun startMediaService() {
         try {
-            val vid = state.videoId.ifEmpty { UrlUtils.extractVideoId(playerWebView.url) }
+            val vid = state.videoId.ifEmpty { UrlUtils.extractVideoId(playerWebViewProvider()?.url) }
             if (vid.isNotEmpty() && vid != state.videoId) {
                 state = state.copy(videoId = vid)
             }
@@ -291,13 +404,17 @@ class PlaybackCoordinator(
                 appContext.startService(intent)
             }
             isMediaServiceActive = true
+            recordLastServicePush(SystemClock.elapsedRealtime())
         } catch (e: Exception) {
+            isMediaServiceActive = false
             Log.w(TAG, "Failed to start MediaService: ${e.message}")
         }
     }
 
-    fun updateMediaService() {
+    fun updateMediaService(force: Boolean = false) {
         if (!isMediaServiceActive) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && !shouldPushMediaServiceUpdate(now)) return
         try {
             val intent = Intent(appContext, MediaService::class.java).apply {
                 action = MediaService.ACTION_UPDATE
@@ -309,18 +426,62 @@ class PlaybackCoordinator(
                 putExtra(MediaService.EXTRA_VIDEO_ID, state.videoId)
             }
             appContext.startService(intent)
-        } catch (_: Exception) {}
+            recordLastServicePush(now)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update MediaService: ${e.message}")
+        }
     }
 
     fun stopMediaService() {
         if (!isMediaServiceActive) return
         try {
-            val intent = Intent(appContext, MediaService::class.java).apply {
-                action = MediaService.ACTION_STOP
-            }
-            appContext.startService(intent)
+            // stopService() is always permitted from background on Android 8-15 (unlike startService)
+            appContext.stopService(Intent(appContext, MediaService::class.java))
         } catch (_: Exception) {}
         isMediaServiceActive = false
+        resetLastServicePush()
+    }
+
+    private fun shouldPushMediaServiceUpdate(nowElapsedMs: Long): Boolean {
+        if (state.isPlaying != lastServicePlaying ||
+            state.videoId != lastServiceVideoId ||
+            state.title != lastServiceTitle ||
+            state.channel != lastServiceChannel ||
+            state.durationMs != lastServiceDurationMs
+        ) {
+            return true
+        }
+        if (!state.isPlaying) return false
+        val elapsed = (nowElapsedMs - lastServicePushElapsedMs).coerceAtLeast(0L)
+        if (elapsed >= SERVICE_HEARTBEAT_MS) return true
+        val expectedPos = lastServicePositionMs + elapsed
+        return abs(state.positionMs - expectedPos) >= SERVICE_POS_DRIFT_MS
+    }
+
+    private fun recordLastServicePush(nowElapsedMs: Long) {
+        lastServicePushElapsedMs = nowElapsedMs
+        lastServicePlaying = state.isPlaying
+        lastServiceVideoId = state.videoId
+        lastServiceTitle = state.title
+        lastServiceChannel = state.channel
+        lastServiceDurationMs = state.durationMs
+        lastServicePositionMs = state.positionMs
+    }
+
+    private fun resetLastServicePush() {
+        lastServicePushElapsedMs = 0L
+        lastServicePlaying = null
+        lastServiceVideoId = null
+        lastServiceTitle = null
+        lastServiceChannel = null
+        lastServiceDurationMs = Long.MIN_VALUE
+        lastServicePositionMs = 0L
+    }
+
+    private fun clearVideoFence() {
+        previousFencedVideoId = ""
+        fencingTargetVideoId = ""
+        fenceUntilMs = 0L
     }
 
     override fun onMediaPlay() {
@@ -341,8 +502,12 @@ class PlaybackCoordinator(
 
     override fun onMediaSeekTo(positionMs: Long) {
         mainHandler.post {
-            state = state.copy(positionMs = positionMs)
-            runPipCommand("seekTo($positionMs)")
+            val safePos = positionMs.coerceAtLeast(0L).let { pos ->
+                if (state.durationMs > 0L) pos.coerceAtMost(state.durationMs) else pos
+            }
+            state = state.copy(positionMs = safePos)
+            runPipCommand("seekTo($safePos)")
+            updateMediaService(force = true)
         }
     }
 

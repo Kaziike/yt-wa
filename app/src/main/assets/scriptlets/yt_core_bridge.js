@@ -1,6 +1,7 @@
 (function() {
     'use strict';
 
+    if (window !== window.top) return;
     if (window.__liteTube) return;
 
     var nativePlayFn = window.HTMLMediaElement ? HTMLMediaElement.prototype.play : null;
@@ -10,7 +11,7 @@
         adblock: true,
         sponsorBlock: true,
         returnDislike: true,
-        ambientBlur: 50,
+        ambientBlur: 25,
         backgroundPlay: true,
         autoPip: true,
         preloadCache: true
@@ -30,16 +31,112 @@
 
     var lastSyncSignature = '';
     var lastSyncAt = 0;
+    var lastSyncedPosMs = 0;
+    var lastWakeResizeAt = 0;
+
+    var cachedVideo = null;
+    var cachedVideoIdHref = '';
+    var cachedVideoIdVal = '';
+
+    function postNative(payload, legacyMethod, legacyArgs) {
+        try {
+            if (window.__ltNative && typeof window.__ltNative.postMessage === 'function') {
+                window.__ltNative.postMessage(JSON.stringify(payload));
+                return true;
+            }
+        } catch (e) {}
+        try {
+            if (window.AndroidBridge && typeof window.AndroidBridge[legacyMethod] === 'function') {
+                window.AndroidBridge[legacyMethod].apply(window.AndroidBridge, legacyArgs || []);
+                return true;
+            }
+        } catch (e2) {}
+        return false;
+    }
+
+    var bridge = {
+        isAvailable: function() {
+            return !!((window.__ltNative && typeof window.__ltNative.postMessage === 'function') ||
+                window.AndroidBridge);
+        },
+        openWatchLayer: function(url) {
+            var s = String(url || '');
+            if (!s) return false;
+            return postNative({ type: 'openWatchLayer', url: s }, 'openWatchLayer', [s]);
+        },
+        minimizePlayer: function() {
+            return postNative({ type: 'minimizePlayer' }, 'minimizePlayer', []);
+        },
+        openSettings: function() {
+            return postNative({ type: 'openSettings' }, 'openSettings', []);
+        },
+        fetchSponsorSegments: function(videoId) {
+            var id = String(videoId || '');
+            if (!id) return false;
+            return postNative({ type: 'fetchSponsorSegments', videoId: id }, 'fetchSponsorSegments', [id]);
+        },
+        fetchDislikeCount: function(videoId) {
+            var id = String(videoId || '');
+            if (!id) return false;
+            return postNative({ type: 'fetchDislikeCount', videoId: id }, 'fetchDislikeCount', [id]);
+        },
+        requestDownload: function(videoId, title, channel) {
+            var id = String(videoId || '');
+            var t = String(title || '');
+            var c = String(channel || '');
+            if (!id) return false;
+            return postNative(
+                { type: 'requestDownload', videoId: id, title: t, channel: c },
+                'requestDownload',
+                [id, t, c]
+            );
+        },
+        onMediaState: function(playing, videoId, title, channel, posMs, durMs, videoWidth, videoHeight) {
+            var p = !!playing;
+            var id = String(videoId || '');
+            var t = String(title || '');
+            var c = String(channel || '');
+            var pos = Number(posMs) || 0;
+            var dur = Number(durMs);
+            if (!isFinite(dur)) dur = -1;
+            var vw = Number(videoWidth) || 0;
+            var vh = Number(videoHeight) || 0;
+            return postNative(
+                {
+                    type: 'onMediaState',
+                    playing: p,
+                    videoId: id,
+                    title: t,
+                    channel: c,
+                    posMs: pos,
+                    durMs: dur,
+                    videoWidth: vw,
+                    videoHeight: vh
+                },
+                'onMediaState',
+                [p, id, t, c, pos, dur, vw, vh]
+            );
+        }
+    };
 
     function getPlayer() {
         return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
     }
 
     function getMainVideo() {
-        var videos = document.querySelectorAll('video');
+        var videos = document.getElementsByTagName ? document.getElementsByTagName('video') : document.querySelectorAll('video');
         var len = videos.length;
-        if (len === 0) return null;
-        if (len === 1) return videos[0];
+        if (len === 0) {
+            cachedVideo = null;
+            return null;
+        }
+        if (len === 1) {
+            cachedVideo = videos[0];
+            return cachedVideo;
+        }
+        if (cachedVideo && cachedVideo.isConnected && !cachedVideo.paused && !cachedVideo.ended && cachedVideo.videoWidth > 0) {
+            return cachedVideo;
+        }
 
         var best = null;
         var bestScore = -1;
@@ -47,7 +144,7 @@
         var bestPlayingScore = -1;
         for (var i = 0; i < len; i++) {
             var v = videos[i];
-            var score = (v.videoWidth * v.videoHeight) || (v.offsetWidth * v.offsetHeight);
+            var score = (v.videoWidth * v.videoHeight) || (v.readyState > 0 ? 1 : 0);
             if (!v.paused && !v.ended) {
                 if (score > bestPlayingScore) {
                     bestPlaying = v;
@@ -59,7 +156,8 @@
                 bestScore = score;
             }
         }
-        return bestPlaying || best;
+        cachedVideo = bestPlaying || best;
+        return cachedVideo;
     }
 
     function nativePlay(video) {
@@ -90,14 +188,40 @@
         }
     }
 
-    function extractVideoId() {
+    function parseVideoIdFromLocation() {
         try {
-            var u = new URL(window.location.href);
-            var v = u.searchParams.get('v');
-            if (v) return v;
-            var m = window.location.pathname.match(/\/shorts\/([a-zA-Z0-9_-]{6,})/);
-            if (m && m[1]) return m[1];
+            var search = window.location.search || '';
+            if (search) {
+                var mQuery = search.match(/[?&]v=([a-zA-Z0-9_-]{6,32})/);
+                if (mQuery && mQuery[1]) return mQuery[1];
+            }
+            var pathname = window.location.pathname || '';
+            if (pathname.indexOf('/shorts/') !== -1) {
+                var mShorts = pathname.match(/\/shorts\/([a-zA-Z0-9_-]{6,32})/);
+                if (mShorts && mShorts[1]) return mShorts[1];
+            }
+            if (pathname.indexOf('/live/') !== -1) {
+                var mLive = pathname.match(/\/live\/([a-zA-Z0-9_-]{6,32})/);
+                if (mLive && mLive[1]) return mLive[1];
+            }
         } catch (e) {}
+        return '';
+    }
+
+    function extractVideoId() {
+        var href = '';
+        try { href = window.location.href || ''; } catch (e) {}
+        if (href && href === cachedVideoIdHref && cachedVideoIdVal) {
+            return cachedVideoIdVal;
+        }
+
+        var fromUrl = parseVideoIdFromLocation();
+        if (fromUrl) {
+            cachedVideoIdHref = href;
+            cachedVideoIdVal = fromUrl;
+            return fromUrl;
+        }
+
         try {
             var p = getPlayer();
             if (p && typeof p.getVideoData === 'function') {
@@ -148,7 +272,7 @@
     }
 
     function syncMediaState(force) {
-        if (!window.AndroidBridge || typeof window.AndroidBridge.onMediaState !== 'function') return;
+        if (!bridge.isAvailable()) return;
 
         var now = Date.now();
         if (!force && (now - lastSyncAt) < 950) return;
@@ -163,27 +287,34 @@
         var durMs = video && isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration * 1000) : -1;
         var vw = video ? (video.videoWidth || 0) : 0;
         var vh = video ? (video.videoHeight || 0) : 0;
+        var rate = (video && isFinite(video.playbackRate) && video.playbackRate > 0) ? video.playbackRate : 1.0;
 
-        var signature = [isPlaying ? 1 : 0, meta.videoId, meta.title, meta.channel, durMs, vw, vh].join('|');
+        var signature = [isPlaying ? 1 : 0, meta.videoId, meta.title, meta.channel, durMs, vw, vh, rate.toFixed(2)].join('|');
         if (signature === lastSyncSignature) {
-            if (!force && !isPlaying) return;
-            if (force && (now - lastSyncAt) < 80) return;
+            if (!force) {
+                if (!isPlaying) return;
+                var elapsed = now - lastSyncAt;
+                var expectedPosMs = lastSyncedPosMs + elapsed * rate;
+                var driftMs = Math.abs(posMs - expectedPosMs);
+                if (driftMs < 3500 && elapsed < 15000) return;
+            } else if ((now - lastSyncAt) < 80 && Math.abs(posMs - lastSyncedPosMs) < 1000) {
+                return;
+            }
         }
         lastSyncSignature = signature;
         lastSyncAt = now;
+        lastSyncedPosMs = posMs;
 
-        try {
-            window.AndroidBridge.onMediaState(
-                isPlaying,
-                meta.videoId || '',
-                meta.title,
-                meta.channel,
-                posMs,
-                durMs,
-                vw,
-                vh
-            );
-        } catch (e) {}
+        bridge.onMediaState(
+            isPlaying,
+            meta.videoId || '',
+            meta.title,
+            meta.channel,
+            posMs,
+            durMs,
+            vw,
+            vh
+        );
     }
 
     function onSettingsChange(listener) {
@@ -195,13 +326,35 @@
     function applyAmbientBlur() {
         try {
             var raw = Number(state.settings.ambientBlur);
-            var blurPx = isFinite(raw) ? Math.max(0, Math.min(120, Math.round(raw))) : 50;
+            var blurPx = isFinite(raw) ? Math.max(0, Math.min(120, Math.round(raw))) : 25;
             var root = document.documentElement;
             if (root && root.style) {
-                root.style.setProperty('--lt-ambient-blur', blurPx + 'px');
-                root.style.setProperty('--CinematicBlurRadius', blurPx + 'px');
+                if (blurPx <= 0) {
+                    root.setAttribute('data-litetube-ambient', 'off');
+                    root.style.setProperty('--lt-ambient-blur', '0px');
+                    root.style.setProperty('--CinematicBlurRadius', '0px');
+                } else {
+                    root.removeAttribute('data-litetube-ambient');
+                    root.style.setProperty('--lt-ambient-blur', blurPx + 'px');
+                    root.style.setProperty('--CinematicBlurRadius', blurPx + 'px');
+                }
             }
         } catch (e) {}
+    }
+
+    function setMiniMode(isMini) {
+        try {
+            var root = document.documentElement;
+            if (!root) return false;
+            if (isMini) {
+                root.setAttribute('data-litetube-mini', '1');
+            } else {
+                root.removeAttribute('data-litetube-mini');
+            }
+            return !!isMini;
+        } catch (e) {
+            return false;
+        }
     }
 
     function applySettings(settingsObj) {
@@ -232,9 +385,158 @@
         } else if (state.mode === 'FOREGROUND') {
             state.protectPlayUntil = 0;
             state.playPendingUntil = 0;
-            state.allowPauseUntil = 0;
+            if (!state.userPaused) {
+                state.allowPauseUntil = 0;
+            }
         }
         return state.mode;
+    }
+
+    function normalizeRelativeWatchPath(input) {
+        if (!input || typeof input !== 'string') return '';
+        var trimmed = input.trim();
+        if (trimmed.indexOf('/watch') === 0) return trimmed;
+        var idx = trimmed.indexOf('/watch?');
+        if (idx !== -1 && (trimmed.indexOf('https://m.youtube.com/watch?') === 0 ||
+            trimmed.indexOf('https://www.youtube.com/watch?') === 0 ||
+            trimmed.indexOf('https://youtube.com/watch?') === 0)) {
+            return trimmed.substring(idx);
+        }
+        return '';
+    }
+
+    function navigateWatch(relPath) {
+        try {
+            var path = normalizeRelativeWatchPath(relPath);
+            if (!path) return 'spa:fallback';
+
+            var appRoot = document.querySelector('ytm-app');
+            var hasShell = !!(appRoot || getPlayer() || window.ytcfg);
+            if (!hasShell) return 'spa:fallback';
+
+            var videos = document.getElementsByTagName ? document.getElementsByTagName('video') : document.querySelectorAll('video');
+            for (var i = 0; i < videos.length; i++) {
+                nativePause(videos[i]);
+            }
+
+            state.userPaused = false;
+            state.protectPlayUntil = Date.now() + 2500;
+            state.allowPauseUntil = 0;
+            state.playPendingUntil = Date.now() + 1200;
+            lastSyncSignature = '';
+            lastSyncAt = 0;
+            lastSyncedPosMs = 0;
+            cachedVideo = null;
+            cachedVideoIdHref = '';
+            cachedVideoIdVal = '';
+
+            try { window.scrollTo(0, 0); } catch (eScroll) {}
+
+            var host = appRoot || document.body;
+            if (!host) return 'spa:fallback';
+
+            var anchor = document.createElement('a');
+            anchor.setAttribute('href', path);
+            anchor.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+
+            var handledBySpa = false;
+            var sentinel = function(ev) {
+                if (ev.target !== anchor) return;
+                if (ev.defaultPrevented) {
+                    handledBySpa = true;
+                } else {
+                    ev.preventDefault();
+                }
+            };
+
+            window.addEventListener('click', sentinel, false);
+            host.appendChild(anchor);
+            try {
+                var clickEv = new MouseEvent('click', {
+                    bubbles: true,
+                    cancelable: true,
+                    view: window
+                });
+                anchor.dispatchEvent(clickEv);
+            } finally {
+                window.removeEventListener('click', sentinel, false);
+                if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
+            }
+
+            if (handledBySpa) {
+                return 'spa:ok';
+            }
+
+            // Secondary SPA hook: dispatch YouTube mobile's internal yt-navigate event
+            var vidMatch = path.match(/[?&]v=([a-zA-Z0-9_-]{6,32})/);
+            if (vidMatch && vidMatch[1] && typeof CustomEvent === 'function') {
+                var watchEndpoint = { videoId: vidMatch[1] };
+                var listMatch = path.match(/[?&]list=([a-zA-Z0-9_-]+)/);
+                if (listMatch && listMatch[1]) watchEndpoint.playlistId = listMatch[1];
+
+                var navStarted = false;
+                var prevHref = window.location.href;
+                var onNavStart = function() { navStarted = true; };
+                window.addEventListener('yt-navigate-start', onNavStart, true);
+                try {
+                    var navEv = new CustomEvent('yt-navigate', {
+                        bubbles: true,
+                        cancelable: true,
+                        detail: {
+                            url: path,
+                            endpoint: {
+                                watchEndpoint: watchEndpoint,
+                                commandMetadata: {
+                                    webCommandMetadata: {
+                                        url: path,
+                                        webPageType: 'WEB_PAGE_TYPE_WATCH',
+                                        rootVe: 3832
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    (appRoot || window).dispatchEvent(navEv);
+                } finally {
+                    window.removeEventListener('yt-navigate-start', onNavStart, true);
+                }
+                if (navStarted || window.location.href !== prevHref) {
+                    return 'spa:ok';
+                }
+            }
+
+            return 'spa:fallback';
+        } catch (e) {
+            return 'spa:fallback';
+        }
+    }
+
+    function stopAndReleaseMedia() {
+        try {
+            state.userPaused = true;
+            state.protectPlayUntil = 0;
+            state.playPendingUntil = 0;
+            state.allowPauseUntil = Date.now() + 2500;
+            lastSyncSignature = '';
+            lastSyncAt = 0;
+            lastSyncedPosMs = 0;
+
+            try {
+                var player = getPlayer();
+                if (player) {
+                    if (typeof player.pauseVideo === 'function') player.pauseVideo();
+                    if (typeof player.stopVideo === 'function') player.stopVideo();
+                }
+            } catch (ePl) {}
+
+            var videos = document.getElementsByTagName ? document.getElementsByTagName('video') : document.querySelectorAll('video');
+            for (var i = 0; i < videos.length; i++) {
+                nativePause(videos[i]);
+            }
+            return 'stopped';
+        } catch (e) {
+            return 'stop:error';
+        }
     }
 
     function measureVideoRect() {
@@ -276,7 +578,11 @@
                 if (typeof player.updateDimensions === 'function') player.updateDimensions();
             }
         } catch (e) {}
-        try { window.dispatchEvent(new Event('resize')); } catch (e2) {}
+        var now = Date.now();
+        if (now - lastWakeResizeAt >= 300) {
+            lastWakeResizeAt = now;
+            try { window.dispatchEvent(new Event('resize')); } catch (e2) {}
+        }
     }
 
     var lastPlayerHeight = 0;
@@ -332,6 +638,9 @@
         }
         window.addEventListener('resize', syncWatchLayout, { passive: true });
         window.addEventListener('yt-navigate-finish', function() {
+            cachedVideo = null;
+            cachedVideoIdHref = '';
+            cachedVideoIdVal = '';
             syncWatchLayout();
             setTimeout(syncWatchLayout, 300);
         }, true);
@@ -339,6 +648,7 @@
 
     window.__liteTube = {
         state: state,
+        bridge: bridge,
         nativePlayFn: nativePlayFn,
         nativePauseFn: nativePauseFn,
         nativePlay: nativePlay,
@@ -352,6 +662,9 @@
         applySettings: applySettings,
         onSettingsChange: onSettingsChange,
         setMode: setMode,
+        setMiniMode: setMiniMode,
+        navigateWatch: navigateWatch,
+        stopAndReleaseMedia: stopAndReleaseMedia,
         measureVideoRect: measureVideoRect,
         getBottomBarHeight: getBottomBarHeight,
         wakePlayerControls: wakePlayerControls

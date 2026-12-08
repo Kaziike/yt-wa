@@ -1,6 +1,7 @@
 (function() {
     'use strict';
 
+    if (window !== window.top) return;
     if (window.__bravePip) return;
 
     var core = window.__liteTube;
@@ -58,6 +59,7 @@
     var currentVideo = null;
     var domObserver = null;
     var pendingTimers = [];
+    var resizeRaf = 0;
     var savedScrollX = 0;
     var savedScrollY = 0;
 
@@ -68,7 +70,11 @@
     }
 
     function schedule(fn, delay) {
-        var id = setTimeout(fn, delay);
+        var id = setTimeout(function() {
+            var idx = pendingTimers.indexOf(id);
+            if (idx !== -1) pendingTimers.splice(idx, 1);
+            fn();
+        }, delay);
         pendingTimers.push(id);
         return id;
     }
@@ -111,8 +117,12 @@
             if (window.scrollX !== 0 || window.scrollY !== 0) {
                 window.scrollTo(0, 0);
             }
-            if (document.documentElement) document.documentElement.scrollTop = 0;
-            if (document.body) document.body.scrollTop = 0;
+            if (document.documentElement && document.documentElement.scrollTop !== 0) {
+                document.documentElement.scrollTop = 0;
+            }
+            if (document.body && document.body.scrollTop !== 0) {
+                document.body.scrollTop = 0;
+            }
         } catch (e) {}
     }
 
@@ -135,9 +145,21 @@
         core.syncMediaState(false);
     }
 
+    function scheduleIsolation() {
+        if (!active || resizeRaf) return;
+        if (typeof window.requestAnimationFrame === 'function') {
+            resizeRaf = window.requestAnimationFrame(function() {
+                resizeRaf = 0;
+                applyIsolation();
+            });
+        } else {
+            applyIsolation();
+        }
+    }
+
     window.addEventListener('resize', function() {
-        if (active) applyIsolation();
-    }, true);
+        if (active) scheduleIsolation();
+    }, { capture: true, passive: true });
 
     function startObserver() {
         if (domObserver || !window.MutationObserver) return;
@@ -145,10 +167,15 @@
         domObserver = new MutationObserver(function() {
             if (!active || scheduled) return;
             scheduled = true;
-            requestAnimationFrame(function() {
+            if (typeof window.requestAnimationFrame === 'function') {
+                window.requestAnimationFrame(function() {
+                    scheduled = false;
+                    applyIsolation();
+                });
+            } else {
                 scheduled = false;
                 applyIsolation();
-            });
+            }
         });
         var root = document.body || document.documentElement;
         if (root) {
@@ -161,9 +188,13 @@
             domObserver.disconnect();
             domObserver = null;
         }
+        if (resizeRaf && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(resizeRaf);
+            resizeRaf = 0;
+        }
     }
 
-    function resyncPlayerState() {
+    function resyncPlayerState(wakeControls) {
         try {
             var v = core.getMainVideo();
             var p = core.getPlayer();
@@ -199,7 +230,9 @@
                 } catch (e1) {}
             }
 
-            core.wakePlayerControls();
+            if (wakeControls !== false) {
+                core.wakePlayerControls();
+            }
             core.syncWatchLayout();
             return 'resync:' + (actuallyPlaying ? 'playing' : 'paused');
         } catch (e) {
@@ -236,7 +269,7 @@
 
     function syncViewport() {
         if (!active) return 'pip:inactive';
-        applyIsolation();
+        scheduleIsolation();
         if (!core.state.userPaused) {
             var v = core.getMainVideo();
             if (v && v.paused) {
@@ -260,7 +293,7 @@
         core.setMode('FOREGROUND');
 
         if (!wasActive) {
-            schedule(resyncPlayerState, 120);
+            schedule(function() { resyncPlayerState(true); }, 120);
             core.syncMediaState(true);
             return 'pip:off(idle)';
         }
@@ -291,14 +324,14 @@
                         core.nativePlay(target);
                     }
                 }
-                resyncPlayerState();
+                resyncPlayerState(false);
             }, 500);
         }
 
         core.wakePlayerControls();
         core.syncWatchLayout();
-        schedule(resyncPlayerState, 200);
-        schedule(resyncPlayerState, 900);
+        schedule(function() { resyncPlayerState(false); }, 250);
+        schedule(function() { resyncPlayerState(true); }, 850);
         core.syncMediaState(true);
         return 'pip:off';
     }
@@ -338,7 +371,7 @@
         core.state.userPaused = true;
         core.state.protectPlayUntil = 0;
         core.state.playPendingUntil = 0;
-        core.state.allowPauseUntil = Date.now() + 1400;
+        core.state.allowPauseUntil = Date.now() + 1600;
 
         try {
             var apiPlayer = core.getPlayer();
@@ -347,14 +380,14 @@
             }
         } catch (eApi) {}
 
-        var videos = document.querySelectorAll('video');
+        var videos = document.getElementsByTagName ? document.getElementsByTagName('video') : document.querySelectorAll('video');
         for (var i = 0; i < videos.length; i++) {
             core.nativePause(videos[i]);
         }
 
         schedule(function() {
             if (!core.state.userPaused) return;
-            var all = document.querySelectorAll('video');
+            var all = document.getElementsByTagName ? document.getElementsByTagName('video') : document.querySelectorAll('video');
             for (var j = 0; j < all.length; j++) {
                 if (!all[j].paused) core.nativePause(all[j]);
             }
@@ -363,6 +396,11 @@
 
         core.syncMediaState(true);
         return videos.length ? 'pause' : 'pause(no-video)';
+    }
+
+    function dismissAndStop() {
+        exit();
+        return pause();
     }
 
     function toggle() {
@@ -426,6 +464,7 @@
     }
 
     function previous() {
+        clearPendingTimers();
         core.state.userPaused = false;
         core.state.allowPauseUntil = 0;
         core.state.protectPlayUntil = Date.now() + 2500;
@@ -519,6 +558,7 @@
         syncViewport: syncViewport,
         play: play,
         pause: pause,
+        dismissAndStop: dismissAndStop,
         toggle: toggle,
         next: next,
         previous: previous,

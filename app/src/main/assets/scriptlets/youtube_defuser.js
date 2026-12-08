@@ -1,6 +1,7 @@
 (function() {
     'use strict';
 
+    if (window !== window.top) return;
     if (window.__liteTubeDefuserActive) return;
     window.__liteTubeDefuserActive = true;
 
@@ -53,6 +54,7 @@
     var originalJSONParse = JSON.parse;
     JSON.parse = function() {
         var result = originalJSONParse.apply(this, arguments);
+        if (!result || typeof result !== 'object') return result;
         try {
             return sanitizePlayerObj(result);
         } catch (e) {
@@ -95,9 +97,10 @@
     var userMutedVideo = false;
     var lastAutoUnmuteKey = '';
     var autoUnmuteWindowUntil = 0;
+    var lastAutoUnmuteCheckAt = 0;
 
     function isElementVisible(el) {
-        if (!el) return false;
+        if (!el || !el.isConnected) return false;
         try {
             if (el.offsetWidth <= 0 && el.offsetHeight <= 0) return false;
             var st = window.getComputedStyle(el);
@@ -107,20 +110,26 @@
         }
     }
 
+    function hasPlayerAdClass(player) {
+        return !!(player && player.classList &&
+            (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
+    }
+
     function isAdShowingNow(deepCheck) {
         var player = core.getPlayer();
-        if (player) {
-            if (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')) {
-                return true;
-            }
-            if (!deepCheck) return false;
-        }
-        var skipBtn = document.querySelector(
+        if (hasPlayerAdClass(player)) return true;
+        if (!deepCheck) return false;
+
+        var scope = player || document;
+        var skipBtn = scope.querySelector(
             '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .videoAdUiSkipButton, .ytp-skip-ad-button'
         );
         if (isElementVisible(skipBtn)) return true;
-        var overlay = document.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout');
-        return isElementVisible(overlay);
+        if (isAdPlaying) {
+            var overlay = scope.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout');
+            return isElementVisible(overlay);
+        }
+        return false;
     }
 
     function stopAdTimer() {
@@ -145,14 +154,14 @@
         }
     }
 
-    function handleAdTick() {
+    function handleAdTick(allowDeepCheck) {
         if (!isAdblockEnabled()) {
             restoreAfterAd(core.getMainVideo());
             return;
         }
 
         var video = core.getMainVideo();
-        if (isAdShowingNow(true) && video) {
+        if (isAdShowingNow(!!allowDeepCheck || isAdPlaying) && video) {
             if (!isAdPlaying) {
                 isAdPlaying = true;
                 savedVolume = isFinite(video.volume) && video.volume > 0 ? video.volume : 1.0;
@@ -169,7 +178,8 @@
                 }
             } catch (e) {}
 
-            var skipButtons = document.querySelectorAll(
+            var scope = core.getPlayer() || document;
+            var skipButtons = scope.querySelectorAll(
                 '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .videoAdUiSkipButton, button[class*="ad-skip-button"]'
             );
             for (var i = 0; i < skipButtons.length; i++) {
@@ -177,7 +187,7 @@
             }
 
             if (adFastForwardTimer === null) {
-                adFastForwardTimer = setInterval(handleAdTick, 150);
+                adFastForwardTimer = setInterval(function() { handleAdTick(true); }, 150);
             }
         } else {
             restoreAfterAd(video);
@@ -186,19 +196,25 @@
 
     var observedPlayer = null;
     var playerClassObserver = window.MutationObserver ? new MutationObserver(function() {
-        handleAdTick();
+        var player = observedPlayer || core.getPlayer();
+        if (hasPlayerAdClass(player) || isAdPlaying) {
+            handleAdTick(true);
+        }
     }) : null;
 
     function attachPlayerObserver() {
         if (!playerClassObserver) return;
         var player = core.getPlayer();
         if (player && player !== observedPlayer) {
+            playerClassObserver.disconnect();
             observedPlayer = player;
             playerClassObserver.observe(player, {
                 attributes: true,
                 attributeFilter: ['class']
             });
-            handleAdTick();
+            if (hasPlayerAdClass(player) || isAdPlaying) {
+                handleAdTick(true);
+            }
         }
     }
 
@@ -242,6 +258,11 @@
                 return core.nativePauseFn.apply(this, arguments);
             }
 
+            var mainV = core.getMainVideo();
+            if (mainV && this !== mainV) {
+                return core.nativePauseFn.apply(this, arguments);
+            }
+
             if (st.protectPlayUntil > 0 && now < st.protectPlayUntil) {
                 return;
             }
@@ -282,9 +303,9 @@
             core.state.playPendingUntil = 0;
             core.state.allowPauseUntil = Date.now() + 1500;
         }
-    }, true);
+    }, { capture: true, passive: true });
 
-    function tryAutoUnmute() {
+    function tryAutoUnmute(fromTimeUpdate) {
         try {
             if (isAdPlaying || isAdShowingNow(false)) return;
 
@@ -315,16 +336,21 @@
                 return;
             }
 
-            var unmuteBtn = document.querySelector(
-                '.ytp-unmute:not(.ytp-mute-button), button.ytp-unmute:not(.ytp-mute-button), ' +
-                '.ytm-unmute-button:not(.ytp-mute-button), ytm-sound-off-button-renderer, ' +
+            var now = Date.now();
+            if (fromTimeUpdate && (now - lastAutoUnmuteCheckAt) < 500) return;
+            lastAutoUnmuteCheckAt = now;
+
+            var scope = player || document.getElementById('player-container-id') || document;
+            var unmuteBtn = scope.querySelector(
+                '.ytp-unmute:not(.ytp-mute-button), .ytm-unmute-button:not(.ytp-mute-button), ' +
+                'ytm-sound-off-button-renderer, ' +
                 'button[aria-label*="Tap to unmute" i]:not(.ytp-mute-button), ' +
                 'button[aria-label*="Nhấn để bật tiếng" i]:not(.ytp-mute-button), ' +
                 'button[aria-label*="Ấn để bật tiếng" i]:not(.ytp-mute-button), ' +
                 'button[aria-label*="Bật tiếng" i]:not(.ytp-mute-button)'
             );
 
-            if (!unmuteBtn && Date.now() >= autoUnmuteWindowUntil) return;
+            if (!unmuteBtn && now >= autoUnmuteWindowUntil) return;
 
             if (video.muted) video.muted = false;
             if (video.volume === 0) video.volume = 1.0;
@@ -350,7 +376,7 @@
     ['loadstart', 'loadeddata', 'canplay'].forEach(function(eventType) {
         document.addEventListener(eventType, function(e) {
             if (e.target && e.target.tagName === 'VIDEO') {
-                tryAutoUnmute();
+                tryAutoUnmute(false);
             }
         }, true);
     });
@@ -360,8 +386,8 @@
             if (e.target && e.target.tagName === 'VIDEO') {
                 core.state.userPaused = false;
                 attachPlayerObserver();
-                handleAdTick();
-                tryAutoUnmute();
+                handleAdTick(true);
+                tryAutoUnmute(false);
                 core.syncMediaState(true);
             }
         }, true);
@@ -371,8 +397,8 @@
         document.addEventListener(eventType, function(e) {
             if (e.target && e.target.tagName === 'VIDEO') {
                 attachPlayerObserver();
-                handleAdTick();
-                tryAutoUnmute();
+                handleAdTick(false);
+                tryAutoUnmute(false);
                 core.syncWatchLayout();
                 core.syncMediaState(true);
             }
@@ -382,7 +408,7 @@
     document.addEventListener('timeupdate', function(e) {
         if (e.target && e.target.tagName === 'VIDEO' && !e.target.paused) {
             if (autoUnmuteWindowUntil > 0 && Date.now() < autoUnmuteWindowUntil && !userMutedVideo) {
-                tryAutoUnmute();
+                tryAutoUnmute(true);
             }
             core.syncMediaState(false);
         }
@@ -390,14 +416,17 @@
 
     document.addEventListener('volumechange', function(e) {
         if (e.target && e.target.tagName === 'VIDEO' && autoUnmuteWindowUntil > 0 && Date.now() < autoUnmuteWindowUntil && !userMutedVideo) {
-            tryAutoUnmute();
+            tryAutoUnmute(false);
         }
     }, true);
 
     document.addEventListener('pause', function(e) {
         if (e.target && e.target.tagName === 'VIDEO') {
-            var inProtect = core.state.protectPlayUntil > Date.now();
-            if (!inProtect && !e.target.ended && e.isTrusted) {
+            var now = Date.now();
+            var inProtect = core.state.protectPlayUntil > now;
+            var recentUserTouch = (now - core.state.lastUserTouchAt) < 2000;
+            var pauseAllowed = core.state.allowPauseUntil > now;
+            if (!inProtect && !e.target.ended && (recentUserTouch || pauseAllowed)) {
                 core.state.userPaused = true;
             }
             setTimeout(function() { core.syncMediaState(true); }, 120);
@@ -408,6 +437,14 @@
         if (e.target && e.target.tagName === 'VIDEO') {
             core.syncMediaState(true);
         }
+    }, true);
+
+    window.addEventListener('yt-navigate-start', function() {
+        restoreAfterAd(core.getMainVideo());
+        lastAutoUnmuteKey = '';
+        autoUnmuteWindowUntil = Date.now() + 6000;
+        userMutedVideo = false;
+        document.documentElement.removeAttribute('data-litetube-user-muted');
     }, true);
 
     if (document.readyState === 'loading') {

@@ -1,6 +1,7 @@
 (function() {
     'use strict';
 
+    if (window !== window.top) return;
     if (window.__liteTubeRyd) return;
 
     var core = window.__liteTube;
@@ -12,7 +13,11 @@
     var userDelta = 0;
     var domObserver = null;
     var observerTimeout = null;
+    var applyThrottleTimer = null;
     var applyRaf = 0;
+    var navRetryTimers = [];
+    var cachedLangRaw = null;
+    var cachedIsVi = false;
 
     function isEnabled() {
         return core.state.settings.returnDislike !== false;
@@ -22,9 +27,19 @@
         return window.location.pathname.indexOf('/shorts/') !== -1;
     }
 
+    function isBrowseNonMediaRoute() {
+        if (!window.__liteTubeIsBrowse) return false;
+        var path = window.location.pathname || '';
+        return path.indexOf('/shorts/') === -1 && path.indexOf('/watch') !== 0;
+    }
+
     function isVietnameseLocale() {
         var lang = (document.documentElement && document.documentElement.lang) || navigator.language || '';
-        return lang.toLowerCase().indexOf('vi') === 0;
+        if (lang !== cachedLangRaw) {
+            cachedLangRaw = lang;
+            cachedIsVi = lang.toLowerCase().indexOf('vi') === 0;
+        }
+        return cachedIsVi;
     }
 
     function formatCompactCount(count) {
@@ -49,6 +64,12 @@
         return vi ? (numStr.replace('.', ',') + ' T') : (numStr + 'B');
     }
 
+    function clearNavRetryTimers() {
+        while (navRetryTimers.length > 0) {
+            clearTimeout(navRetryTimers.pop());
+        }
+    }
+
     function stopObserver() {
         if (domObserver) {
             domObserver.disconnect();
@@ -57,6 +78,14 @@
         if (observerTimeout !== null) {
             clearTimeout(observerTimeout);
             observerTimeout = null;
+        }
+        if (applyThrottleTimer !== null) {
+            clearTimeout(applyThrottleTimer);
+            applyThrottleTimer = null;
+        }
+        if (applyRaf && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(applyRaf);
+            applyRaf = 0;
         }
     }
 
@@ -88,6 +117,16 @@
             var bar = document.getElementById('__lt_ryd_ratio_bar');
             if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
         } catch (e) {}
+    }
+
+    function resetForVideoChange(newVid) {
+        clearNavRetryTimers();
+        currentVideoId = newVid || '';
+        requestedVideoId = '';
+        currentStats = null;
+        userDelta = 0;
+        stopObserver();
+        removeAllInjections();
     }
 
     function findActiveShortsContainer() {
@@ -162,9 +201,11 @@
             );
             if (!container) return;
 
-            var st = window.getComputedStyle(container);
-            if (st && st.position === 'static') {
-                container.style.position = 'relative';
+            if (!container.style.position) {
+                var st = window.getComputedStyle(container);
+                if (st && st.position === 'static') {
+                    container.style.position = 'relative';
+                }
             }
 
             var bar = document.getElementById('__lt_ryd_ratio_bar');
@@ -277,68 +318,83 @@
     }
 
     function scheduleDomApply() {
-        if (applyRaf) return;
-        if (typeof window.requestAnimationFrame === 'function') {
-            applyRaf = window.requestAnimationFrame(applyStatsToDom);
-        } else {
-            applyStatsToDom();
-        }
+        if (applyThrottleTimer !== null || applyRaf) return;
+        applyThrottleTimer = setTimeout(function() {
+            applyThrottleTimer = null;
+            if (typeof window.requestAnimationFrame === 'function') {
+                applyRaf = window.requestAnimationFrame(applyStatsToDom);
+            } else {
+                applyStatsToDom();
+            }
+        }, 150);
     }
 
     function startBoundedObserver() {
         if (!isEnabled() || !currentStats || domObserver || !window.MutationObserver) return;
-        var root = document.body || document.documentElement;
+        var root = document.querySelector('ytm-watch, #app, ytm-app') || document.body || document.documentElement;
         if (!root) return;
 
         domObserver = new MutationObserver(function() {
             scheduleDomApply();
         });
         domObserver.observe(root, { childList: true, subtree: true });
-        observerTimeout = setTimeout(stopObserver, 10000);
+        observerTimeout = setTimeout(stopObserver, 8000);
     }
 
     function requestVotesForCurrentVideo(force) {
+        if (isBrowseNonMediaRoute()) {
+            if (currentVideoId) resetForVideoChange('');
+            return;
+        }
+
         var vid = core.extractVideoId();
         if (!vid) {
-            if (currentVideoId) {
-                currentVideoId = '';
-                requestedVideoId = '';
-                currentStats = null;
-                userDelta = 0;
-                stopObserver();
-                removeAllInjections();
-            }
+            if (currentVideoId) resetForVideoChange('');
             return;
         }
 
         if (vid !== currentVideoId) {
-            currentVideoId = vid;
-            requestedVideoId = '';
-            currentStats = null;
-            userDelta = 0;
-            stopObserver();
-            removeAllInjections();
+            resetForVideoChange(vid);
         }
 
         if (!isEnabled()) return;
         if (!force && requestedVideoId === vid) return;
 
-        if (window.AndroidBridge && typeof window.AndroidBridge.fetchDislikeCount === 'function') {
-            requestedVideoId = vid;
+        requestedVideoId = vid;
+        var sent = false;
+        if (core.bridge) {
+            sent = core.bridge.fetchDislikeCount(vid);
+        } else if (window.AndroidBridge && typeof window.AndroidBridge.fetchDislikeCount === 'function') {
             try {
                 window.AndroidBridge.fetchDislikeCount(vid);
-            } catch (e) {
-                requestedVideoId = '';
-            }
+                sent = true;
+            } catch (e) {}
+        }
+        if (!sent) {
+            requestedVideoId = '';
         }
     }
 
     function onVotes(videoId, statsObj) {
         if (!videoId || videoId !== currentVideoId) return;
-        if (!isEnabled() || !statsObj || typeof statsObj !== 'object') return;
+
+        // Native passes null on network/API failure so JS unlocks retry instead of staying permanently stuck
+        if (!statsObj || typeof statsObj !== 'object') {
+            if (requestedVideoId === videoId) {
+                requestedVideoId = '';
+            }
+            return;
+        }
+
+        if (!isEnabled()) return;
 
         var dislikes = Number(statsObj.dislikes);
-        if (!isFinite(dislikes) || dislikes < 0) return;
+        if (!isFinite(dislikes) || dislikes < 0) {
+            if (requestedVideoId === videoId) {
+                requestedVideoId = '';
+            }
+            return;
+        }
 
         currentStats = {
             videoId: videoId,
@@ -367,17 +423,31 @@
 
     ['loadedmetadata', 'playing'].forEach(function(evt) {
         document.addEventListener(evt, function(e) {
-            if (e.target && e.target.tagName === 'VIDEO') {
+            if (e.target && e.target.tagName === 'VIDEO' && !isBrowseNonMediaRoute()) {
                 requestVotesForCurrentVideo(false);
             }
         }, true);
     });
 
+    window.addEventListener('yt-navigate-start', function() {
+        resetForVideoChange('');
+    }, true);
+
     window.addEventListener('yt-navigate-finish', function() {
+        clearNavRetryTimers();
         requestVotesForCurrentVideo(false);
-        setTimeout(function() {
-            if (currentStats) applyStatsToDom();
-        }, 350);
+        if (!isBrowseNonMediaRoute()) {
+            navRetryTimers.push(setTimeout(function() {
+                if (currentStats && currentStats.videoId === currentVideoId) {
+                    applyStatsToDom();
+                }
+            }, 400));
+            navRetryTimers.push(setTimeout(function() {
+                if (currentStats && currentStats.videoId === currentVideoId && !document.querySelector('[data-lt-ryd-count="1"]')) {
+                    applyStatsToDom();
+                }
+            }, 1200));
+        }
     }, true);
 
     window.addEventListener('popstate', function() {

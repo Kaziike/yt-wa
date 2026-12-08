@@ -1,6 +1,6 @@
 ﻿# Danh Sách Tính Năng & Trạng Thái Triển Khai (Features)
 
-Tài liệu này tổng hợp toàn bộ các tính năng đã được triển khai trong ứng dụng **LiteTube**, phân tích chi tiết dữ liệu vào/ra, file phụ trách và các lưu ý kỹ thuật khi bảo trì.
+Tài liệu này tổng hợp toàn bộ các tính năng đã được triển khai trong ứng dụng **LiteTube**, trạng thái hiện tại, các file phụ trách và lưu ý kỹ thuật quan trọng khi bảo trì.
 
 ---
 
@@ -8,78 +8,40 @@ Tài liệu này tổng hợp toàn bộ các tính năng đã được triển 
 
 | Tên Tính Năng | Mô Tả Ngắn Gọn | Trạng Thái | File Liên Quan |
 | :--- | :--- | :--- | :--- |
-| **1. In-App MiniPlayer 2 Tầng** | Lớp xem video trượt nổi độc lập, vuốt xuống thu nhỏ ở đáy, giữ nguyên trang chủ bên dưới. | **Đã triển khai** | `MainActivity.kt`<br>`AppWebViewClient.kt`<br>`activity_main.xml` |
-| **2. Bắt chặn SPA Watch Router** | Bắt click Capture Phase và hook `pushState` để mở video trên tầng nổi mà không reload trang chủ. | **Đã triển khai** | `AppWebViewClient.kt`<br>`MainActivity.kt` |
-| **3. Chặn quảng cáo tầng mạng (Native)** | Chặn các request HTTP/HTTPS tới các domain quảng cáo và telemetry từ tầng native. | **Đã triển khai** | `AdBlockEngine.kt`<br>`AppWebViewClient.kt`<br>`filters/blocked_domains.txt` |
-| **4. Gọt sạch API InnerTube** | Chặn các payload quảng cáo lồng trong phản hồi JSON của YouTube Player API. | **Đã triển khai** | `youtube_defuser.js`<br>`AppWebViewClient.kt` |
-| **5. Khắc chế SSAI (Quảng cáo ghép luồng)** | Tự phát hiện quảng cáo nhúng trong video stream, tua nhanh 16x, ngắt tiếng và bấm skip tự động chỉ trong 0.2s. | **Đã triển khai** | `youtube_defuser.js` |
-| **6. Điều khiển MediaSession toàn diện** | Điều khiển Play/Pause/Next/Prev/Seek trên Lockscreen, Notification, Bluetooth và Smartwatch. | **Đã triển khai** | `MediaService.kt`<br>`MainActivity.kt` |
-| **7. Picture-in-Picture (PiP) linh hoạt** | Cửa sổ nổi tự động co giãn theo tỉ lệ thật của video kèm nút điều khiển Play/Pause native. | **Đã triển khai** | `MainActivity.kt`<br>`pip_controller.js`<br>`activity_main.xml` |
-| **8. Bảo vệ phát PiP & Micro-Seek** | Ngăn auto-pause khi chuyển đổi PiP, đánh thức pipeline re-render của YouTube không bị kẹt nút. | **Đã triển khai** | `pip_controller.js`<br>`youtube_defuser.js`<br>`MainActivity.kt` |
-| **9. Phát âm thanh khi tắt màn hình** | Giữ âm thanh tiếp tục phát thông qua Foreground Service và WakeLock tối đa 2 giờ. | **Đã triển khai** | `MediaService.kt`<br>`MainActivity.kt`<br>`AndroidManifest.xml` |
-| **10. Kéo để tải lại (Swipe-to-Refresh)** | Kéo từ trên xuống để làm mới trang chủ mượt mà theo phong cách Dark Mode. | **Đã triển khai** | `MainActivity.kt`<br>`activity_main.xml` |
-| **11. Menu Cài đặt Native trong `select_site`** | Tích hợp mục "Cài đặt LiteTube" vào trang `select_site` mở BottomSheet tùy biến. | **Đã triển khai** | `MainActivity.kt`<br>`AppSettings.kt`<br>`AppWebViewClient.kt`<br>`dialog_settings.xml` |
-| **12. Bộ nhớ đệm tài nguyên tĩnh (Static Cache)** | Lưu trữ cục bộ các script, font, icon tĩnh giúp tăng tốc mở trang và tiết kiệm 4G/5G. | **Đã triển khai** | `WebResourceCacheManager.kt`<br>`AppWebViewClient.kt` |
-| **13. Cosmetic Filtering (Làm sạch DOM)** | Ẩn banner quảng cáo, gợi ý cài đặt ứng dụng YouTube và hộp thoại làm phiền. | **Đã triển khai** | `cosmetic_rules.css`<br>`AppWebViewClient.kt` |
-| **14. Tự động xoay toàn màn hình** | Tự động chuyển orientation sang LANDSCAPE khi bấm nút Fullscreen của video web. | **Đã triển khai** | `MainActivity.kt`<br>`activity_main.xml` |
-| **15. Tối ưu bộ nhớ & Chống đen hình** | Tắt `offscreenPreRaster` và đặt `setLayerType(LAYER_TYPE_NONE)` để tiết kiệm RAM. | **Đã triển khai** | `MainActivity.kt` |
-| **16. Tích hợp SponsorBlock (K-Anonymity)** | Tra cứu phân đoạn qua tiền tố SHA-256 4 ký tự ở tầng native, tự động tua phân đoạn tài trợ/tự quảng bá/intro/outro kèm nút Hoàn tác và vạch màu trên thanh tiến trình. | **Đã triển khai** | `SponsorBlockClient.kt`<br>`sponsorblock.js`<br>`WebBridge.kt`<br>`AppSettings.kt` |
-| **17. Hiện lại số Dislike (Return YouTube Dislike)** | Khôi phục số lượt Dislike (định dạng gọn Việt/Anh) trên cả video thường lẫn Shorts, cập nhật lạc quan khi bấm nút và vẽ thanh tỷ lệ Like/Dislike. | **Đã triển khai** | `ReturnDislikeClient.kt`<br>`return_dislike.js`<br>`WebBridge.kt`<br>`AppSettings.kt` |
-| **18. Tải Video & Âm Thanh Xuống** | Trích xuất luồng qua `NewPipeExtractor v0.27.1`, tích hợp mục **"Tải video xuống"** trong menu **`...`** của thanh thao tác video (`.ytCompactifyVideoActionBarViewModelActionButtons`) và nút tải trên Shorts, chọn chất lượng Video (MP4/WebM) hoặc Âm thanh (M4A) trên `DownloadBottomSheet`, tải nền Range-chunked qua `VideoDownloadService`, ghép luồng bằng `MediaMuxer` native và lưu vào `Downloads/LiteTube`. | **Đã triển khai** | `VideoStreamExtractor.kt`<br>`MediaMuxerHelper.kt`<br>`DownloadStorageHelper.kt`<br>`VideoDownloadService.kt`<br>`DownloadBottomSheet.kt`<br>`download_button.js` |
-| **19. Tùy chỉnh độ mờ Ambient Mode** | Thanh trượt điều chỉnh độ mờ (`0–120 px`) cho chế độ môi trường xung quanh trong Cài đặt LiteTube, áp dụng tức thì qua CSS variable `--lt-ambient-blur`. | **Đã triển khai** | `AppSettings.kt`<br>`SettingsBottomSheet.kt`<br>`yt_core_bridge.js`<br>`player_ui.css` |
+| **1. Khởi Động Nền & Lazy Player WebView** | `LiteTubeApp` làm ấm cài đặt/AdBlock/scriptlets ở nền; `playerWebView` tạo lười tại `playerPanel` index 0, trì hoãn nạp Home khi mở từ Watch Deep Link. | **Đã triển khai** | `LiteTubeApp.kt`<br>`MainActivity.kt`<br>`activity_main.xml` |
+| **2. In-App MiniPlayer 2 Tầng + SPA Watch Reuse** | Lớp phát trượt nổi độc lập, chuyển video SPA nội bộ kèm watchdog 600ms, warm-keep 30s/90s sau khi đóng, tạm dừng `browseWebView` khi `EXPANDED` và đánh thức ngay tại `ACTION_DOWN`. | **Đã triển khai** | `PlayerSheetController.kt`<br>`DraggablePlayerLayout.kt`<br>`KeepAliveWebView.kt`<br>`yt_core_bridge.js` |
+| **3. Bắt Chặn SPA Watch Router** | Bắt click Capture Phase & hook `pushState`/`replaceState` để mở video trên tầng Player mà không reload Browse, không cướp click link kênh/nút 3 chấm/Shorts. | **Đã triển khai** | `browse_interceptor.js`<br>`AppWebViewClient.kt`<br>`UrlUtils.kt` |
+| **4. Chặn Quảng Cáo Tầng Mạng (Zero-Alloc `Uri`)** | Chặn domain/path quảng cáo & telemetry bằng `AdBlockEngine.isBlocked(uri)` `O(k)`, fast-path `/videoplayback` & CDN tĩnh, trả JSON `{}` cho `/youtubei/v1/log_event`. | **Đã triển khai** | `AdBlockEngine.kt`<br>`AppWebViewClient.kt`<br>`filters/blocked_domains.txt` |
+| **5. Gọt InnerTube & Khắc Chế SSAI** | Tẩy `adPlacements`/`adSlots`/`playerAds`, phát hiện SSAI bằng fast-path class observer + tua 16x/Mute/Auto-skip, sửa lỗi chặn nút Pause thật (`isTrusted`), scope theo video chính. | **Đã triển khai** | `youtube_defuser.js`<br>`WebAssetRepository.kt` |
+| **6. Cosmetic & UX CSS (WebView Cũ & Mini-Mode)** | Ẩn banner/upsell, bỏ toàn bộ `:has()` & wildcard selector, tiêm 1 gói qua `JSONObject.quote` + `style.textContent`, ẩn feed dưới player ở chế độ MiniPlayer. | **Đã triển khai** | `cosmetic_rules.css`<br>`player_ui.css`<br>`base_ux.css`<br>`WebAssetRepository.kt` |
+| **7. Điều Khiển MediaSession Toàn Diện** | Điều khiển Play/Pause/Next/Prev/Seek từ Lockscreen, Notification, Bluetooth; `LruCache` ảnh thu nhỏ `RGB_565` (`mqdefault`/`hqdefault`), xử lý `onTaskRemoved` & `ACTION_NOTIF_DISMISS`. | **Đã triển khai** | `MediaService.kt`<br>`PlaybackCoordinator.kt` |
+| **8. Picture-in-Picture (PiP) 3 Nút & Chống DoS** | Cửa sổ nổi tự co giãn tỷ lệ kẹp `[1/2.39, 2.39]`, 3 nút `[Headphones \| Play/Pause \| Next]`, cache `RemoteAction` + state-diff, khóa `EXTRA_PIP_TOKEN` + `try/catch`, hỗ trợ `onPictureInPictureRequested`. | **Đã triển khai** | `PipController.kt`<br>`pip_controller.js`<br>`PlaybackCoordinator.kt` |
+| **9. Phát Âm Thanh Nền Android 8–15** | Giữ âm thanh liên tục khi khóa màn hình/chuyển app qua `KeepAliveWebView`, `onActivityPaused()` pre-start FGS và WakeLock tối đa 3 giờ (không gọi `AudioManager.requestAudioFocus()`). | **Đã triển khai** | `KeepAliveWebView.kt`<br>`MediaService.kt`<br>`PlaybackCoordinator.kt`<br>`AndroidManifest.xml` |
+| **10. Kéo Để Tải Lại (Swipe-to-Refresh)** | Kéo từ trên xuống để làm mới trang chủ mượt mà trên tầng Browse. | **Đã triển khai** | `MainActivity.kt`<br>`activity_main.xml` |
+| **11. Menu Cài Đặt Native Trong `select_site`** | Chèn mục *"Cài đặt LiteTube"* vào `m.youtube.com/select_site` (không gây reflow) mở `SettingsBottomSheet` có single-dialog guard & Xóa bộ nhớ đệm an toàn. | **Đã triển khai** | `SettingsBottomSheet.kt`<br>`AppSettings.kt`<br>`browse_interceptor.js`<br>`dialog_settings.xml` |
+| **12. Tùy Chỉnh Độ Mờ Ambient Mode Thích Ứng** | Thanh trượt `0–120 px` áp dụng tức thì qua `--lt-ambient-blur` và `data-litetube-ambient="off"`; mặc định thích ứng `0 px` trên máy RAM thấp (`<= 4.5 GiB`) và `25 px` trên máy thường. | **Đã triển khai** | `AppSettings.kt`<br>`SettingsBottomSheet.kt`<br>`yt_core_bridge.js`<br>`player_ui.css` |
+| **13. Bộ Nhớ Đệm Chromium Gốc & Dọn Cache An Toàn** | Sử dụng trực tiếp Chromium HTTP Disk Cache (ngưng intercept `WebResourceCacheManager`), tự dọn legacy `yt_static_cache/` sau 5s; nút Xóa Cache không đụng `cacheDir/WebView` hay `dl_tmp`. | **Đã triển khai** | `LiteTubeApp.kt`<br>`AppSettings.kt`<br>`WebResourceCacheManager.kt` |
+| **14. Toàn Màn Hình Hiện Đại (`WindowInsetsControllerCompat`)** | Tự động xoay LANDSCAPE, ẩn thanh hệ thống bằng `WindowInsetsControllerCompat` + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, dọn sạch tài nguyên trong `release()`. | **Đã triển khai** | `FullscreenController.kt`<br>`MainActivity.kt` |
+| **15. Bảo Mật Origin IPC, URL, Backup & Tự Phục Hồi** | Cầu nối `WebMessageListener` (`__ltNative`), `UrlUtils` chặn backslash/userinfo/control-char, tự tạo lại WebView khi `onRenderProcessGone`, `onTrimMemory`, selective `backup_rules.xml`. | **Đã triển khai** | `WebBridge.kt`<br>`UrlUtils.kt`<br>`MainActivity.kt`<br>`res/xml/backup_rules.xml`<br>`res/xml/data_extraction_rules.xml` |
+| **16. Tích Hợp SponsorBlock (K-Anonymity)** | Tra cứu qua tiền tố SHA-256 4 ký tự bằng streaming `JsonReader` + `BoundedInputStream` + `429 Retry-After` backoff, null-proto maps, tự tua phân đoạn + vạch màu + Hoàn tác (hiển thị được cả khi Fullscreen). | **Đã triển khai** | `SponsorBlockClient.kt`<br>`sponsorblock.js`<br>`WebBridge.kt` |
+| **17. Hiện Lại Số Dislike (Return YouTube Dislike)** | Khôi phục số Dislike (Watch & Shorts) + thanh tỷ lệ Like/Dislike, mở khóa retry khi lỗi `null`, xác thực `id` trả về qua `UrlUtils.isValidVideoId`, 404/429/5xx backoff. | **Đã triển khai** | `ReturnDislikeClient.kt`<br>`return_dislike.js`<br>`WebBridge.kt` |
+| **18. Tải Video & Âm Thanh Chuẩn B-frame PTS (HW-Aware)** | `NewPipeExtractor v0.27.1` + xếp hạng giải mã phần cứng `MediaCodecList` (tránh SW AV1), 8 MB Keep-Alive + kiểm tra `Content-Range` + tự refresh HTTP 403, `MuxTimestampNormalizer` bảo toàn PTS B-frame (hộp MP4 `ctts`), lưu tạm `noBackupFilesDir/dl_tmp` (đỉnh đĩa 2x), xuất `Downloads/LiteTube`. | **Đã triển khai** | `MuxTimestampNormalizer.kt`<br>`MediaMuxerHelper.kt`<br>`VideoStreamExtractor.kt`<br>`VideoDownloadService.kt`<br>`DownloadStorageHelper.kt`<br>`DownloadModels.kt`<br>`DownloadBottomSheet.kt`<br>`download_button.js` |
 
 ---
 
-## 2. Chi Tiết Từng Tính Năng Mới
+## 2. Chi Tiết Một Số Tính Năng & Cơ Chế Nổi Bật
 
-### Tính năng 1: In-App MiniPlayer 2 Tầng (Sliding Sheet)
-- **Mục đích:** Mang lại trải nghiệm vừa xem video vừa duyệt trang chủ y hệt ứng dụng YouTube Native, khắc phục nhược điểm mất trang chủ của trình duyệt web thông thường.
-- **Cấu trúc:**
-  - `swipeRefreshLayout` chứa `webView` (Browse View): Duyệt trang chủ, tab đăng ký, tìm kiếm.
-  - `playerPanel` chứa `playerWebView` (Player Layer): Chuyên dụng phát video.
-- **Trạng thái (PanelState):**
-  - `EXPANDED`: `playerPanel` bung toàn màn hình (`MATCH_PARENT`), phát video chất lượng cao.
-  - `COLLAPSED`: Trượt xuống đáy màn hình và thu gọn layout chỉ còn đúng **64dp**. Video thu nhỏ tỉ lệ 16:9 ở góc trái (104dp x 58dp); bên phải là thông tin tiêu đề, tên kênh, nút Play/Pause và nút Đóng [X].
-  - `HIDDEN`: Ẩn hoàn toàn `playerPanel`, nạp `about:blank` vào `playerWebView` để giải phóng bộ nhớ.
-- **Giải phóng touch:** Khi ở `COLLAPSED`, kích thước `playerPanel` co về đúng 64dp ở đáy (`Gravity.BOTTOM`), vùng màn hình từ 0 đến H-64dp hoàn toàn tự do cho `webView` trang chủ nhận cảm ứng.
+### A. In-App MiniPlayer 2 Tầng, Chuyển Video SPA & Warm-Keep
+- **Tạo lười (`ensurePlayerWebView`):** `activity_main.xml` không còn khai báo tĩnh `playerWebView`; WebView phát chỉ được khởi tạo và chèn vào `playerPanel` tại chỉ số `0` (sau `miniPlayerBar`) khi người dùng mở video lần đầu hoặc vào từ Watch Deep Link.
+- **Chuyển video nhanh không reload trang:** Khi `playerWebView` đã ở trên `m.youtube.com`, `PlayerSheetController` ưu tiên gọi `window.__liteTube.navigateWatch(relPath)` để SPA router của YouTube đổi video ngay trong trang; nếu sau **600ms** URL chưa thay đổi, watchdog tự fallback sang `loadUrl()`.
+- **Tiết kiệm GPU & RAM:** Khi `EXPANDED`, `browseWebView` gọi `pauseRendering()` và tự gọi `resumeRendering()` ngay tại `ACTION_DOWN` trên khung video. Khi `COLLAPSED`, `core.setMiniMode(true)` ẩn phần bình luận/gợi ý bên dưới video. Khi bấm `[✕]`, `playerWebView` giải phóng media và giữ ấm **30s** (máy RAM thấp) / **90s** (máy thường) trước khi nạp `about:blank` (hoặc xả ngay khi hệ thống gọi `onTrimMemory`).
 
----
+### B. Tải Video Mượt Chuẩn FPS (`MuxTimestampNormalizer` + HW Codec Ranking)
+- **Bảo toàn B-frame PTS:** Thay vì ép `rawPts < lastPts -> lastPts` (vốn làm mất hộp `ctts` trong container MP4 và khiến video H.264 bị giật/rớt còn ~15–20 FPS), `MuxTimestampNormalizer` giữ nguyên PTS có thứ tự hiển thị ngoài thứ tự giải mã cho track video MP4, dịch cùng một `baseShiftUs` chung cho cả hai track nếu có edit-list âm, và chỉ ép đơn điệu cho audio/WebM.
+- **Chọn codec ưu tiên giải mã phần cứng:** `VideoStreamExtractor` truy vấn `MediaCodecList` để ưu tiên `H.264 > HW-VP9 > HW-HEVC > HW-AV1 > SW-VP9 > SW-HEVC > SW-AV1`, tránh chọn luồng AV1 giải mã phần mềm trên máy Android 14/15 phổ thông (như Samsung A05, Honor X7d).
+- **Truyền tải & Lưu trữ bền bỉ:** Tải từng đoạn **8 MB** dùng HTTP/1.1 Keep-Alive, xác thực chặt `Content-Range` chống ghép lệch byte hoặc cắt cụt file, tự làm mới URL đúng `itag` 1 lần khi gặp HTTP 403, kiểm tra dung lượng `StatFs` trước khi tải/sau khi mux, đặt tệp tạm ở `noBackupFilesDir/dl_tmp` và xóa tệp tạm video/audio ngay sau khi `mux()` xong để giảm đỉnh dung lượng đĩa từ 3x xuống 2x.
 
-### Tính năng 2: Bộ Chặn SPA Watch Router (`browseWatchInterceptorJs`)
-- **Mục đích:** Chặn router nội bộ của YouTube Mobile Web (`m.youtube.com`) tự ý chuyển trang trên Browse View khi người dùng bấm vào video.
-- **Cơ chế hoạt động:**
-  1. **Capture Phase Click Listener:** Đăng ký listener trên `document` với `useCapture = true` để đón đầu mọi event trước khi YouTube xử lý. Kiểm tra `target.closest('a')` hoặc thẻ cha của video container.
-  2. **Hook History API:** Ghi đè `history.pushState` và `history.replaceState`.
-  3. **Lắng nghe sự kiện Polymer:** Bắt sự kiện `yt-navigate`.
-  4. Nếu URL chứa `/watch` và **không chứa `/shorts/`**:
-     - Gọi `e.preventDefault()`, `e.stopImmediatePropagation()`.
-     - Gọi Native: `window.AndroidBridge.openWatchLayer(fullUrl)`.
-     - Ngăn Browse View thay đổi URL, giữ nguyên feed trang chủ 100%!
-
----
-
-### Tính năng 6: Hệ Thống Điều Khiển Đa Phương Tiện Toàn Diện (`MediaSession`)
-- **Mục đích:** Đồng bộ trạng thái phát và cho phép điều khiển video từ Màn hình khóa, Thanh thông báo, Tai nghe Bluetooth và Đồng hồ thông minh.
-- **Xử lý:**
-  - `MediaService` khởi tạo `MediaSessionCompat`.
-  - Thiết lập `PlaybackStateCompat` với các hành động: `ACTION_PLAY`, `ACTION_PAUSE`, `ACTION_SKIP_TO_NEXT`, `ACTION_SKIP_TO_PREVIOUS`, `ACTION_SEEK_TO`.
-  - Cập nhật `MediaMetadataCompat`: Tên bài hát (`METADATA_KEY_TITLE`), Tên kênh (`METADATA_KEY_ARTIST`), Thời lượng (`METADATA_KEY_DURATION`).
-  - Sử dụng `NotificationCompat.MediaStyle().setMediaSession(mediaSession.sessionToken)` hiển thị giao diện media notification chuẩn Android 13/14.
-
----
-
-### Tính năng 8: Bảo Vệ Phát PiP & Micro-Seek Re-render Kick
-- **Mục đích:** Triệt tiêu hoàn toàn lỗi kẹt nút Play/Pause hoặc video bị ngắt tiếng khi chuyển đổi qua lại giữa App và cửa sổ PiP.
-- **Cơ chế:**
-  - Cờ thời gian `__braveProtectPlayUntil`: Khi vào hoặc thoát PiP, cấp quyền bảo vệ 2.5 - 3.5 giây, vô hiệu hóa mọi lệnh tự động pause từ kiểm tra kích thước nhỏ (`PLAYER_VIEW_TOO_SMALL`) của YouTube.
-  - Hàm `triggerMicroSeek`: Gán lại `video.currentTime = video.currentTime` kết hợp bắn sự kiện `seeking`, `seeked`, `timeupdate` và gọi `player.wakeUpControls()`, `player.updateDimensions()`. Điều này đánh thức bộ render của YouTube Player ngay lập tức khi kích thước màn hình thay đổi.
-
----
-
-### Tính năng 11: Menu Cài Đặt Native Trong Trang `select_site`
-- **Mục đích:** Cung cấp khu vực cấu hình tiện lợi mà không làm thay đổi thanh công cụ mặc định của YouTube.
-- **Cơ chế:**
-  - Scriptlet `selectSiteSettingsScriptletJs` lắng nghe URL `https://m.youtube.com/select_site` (trang Cài đặt của YouTube Mobile).
-  - Tự động chèn một mục danh sách thanh lịch "Cài đặt LiteTube" có icon bánh răng vào đầu danh sách cài đặt của trang.
-  - Khi người dùng bấm vào, gọi `window.AndroidBridge.openSettings()`.
-  - Native `MainActivity` hiển thị một `BottomSheetDialog` (`dialog_settings.xml`) với các Switch Material để bật/tắt tính năng và nút xóa bộ nhớ đệm (Clear Cache).
+### C. Cầu Nối `__ltNative`, PiP 3 Nút & Tự Phục Hồi WebView
+- Kênh IPC chính sử dụng `WebViewCompat.addWebMessageListener` (`__ltNative`) chỉ mở cho các origin YouTube chính thức, tự fallback sang `AndroidBridge` (có kiểm tra `@Volatile currentPageUrl`) trên WebView cũ.
+- Cửa sổ PiP hiển thị tối đa 3 nút `[Headphones | Play/Pause | Next]`: bấm **Headphones** chuyển hẳn sang chỉ nghe âm thanh nền, bấm **[✕]** trên PiP gọi `dismissAndStop()` để dừng hẳn phát thay vì tiếp tục phát ngầm.
+- Khi tiến trình WebView renderer bị Android OOM killer chấm dứt (`onRenderProcessGone`), `MainActivity` tự động tái tạo WebView sạch sẽ (tối đa 2 lần trong 30 giây để tránh vòng lặp crash).

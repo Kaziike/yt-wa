@@ -18,17 +18,25 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.util.Log
+import android.util.LruCache
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.kaz.litetube.MainActivity
 import com.kaz.litetube.R
+import com.kaz.litetube.network.UrlUtils
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import kotlin.math.abs
 
 class MediaService : Service() {
 
@@ -41,6 +49,8 @@ class MediaService : Service() {
     }
 
     companion object {
+        private const val TAG = "MediaService"
+
         const val ACTION_START = "com.kaz.litetube.service.START"
         const val ACTION_UPDATE = "com.kaz.litetube.service.UPDATE"
         const val ACTION_STOP = "com.kaz.litetube.service.STOP"
@@ -49,6 +59,7 @@ class MediaService : Service() {
         const val ACTION_NOTIF_PAUSE = "com.kaz.litetube.service.NOTIF_PAUSE"
         const val ACTION_NOTIF_NEXT = "com.kaz.litetube.service.NOTIF_NEXT"
         const val ACTION_NOTIF_PREV = "com.kaz.litetube.service.NOTIF_PREV"
+        const val ACTION_NOTIF_DISMISS = "com.kaz.litetube.service.NOTIF_DISMISS"
 
         const val EXTRA_TITLE = "EXTRA_TITLE"
         const val EXTRA_CHANNEL = "EXTRA_CHANNEL"
@@ -63,13 +74,25 @@ class MediaService : Service() {
         private const val REQUEST_CODE_PAUSE = 2002
         private const val REQUEST_CODE_NEXT = 2003
         private const val REQUEST_CODE_PLAY = 2004
+        private const val REQUEST_CODE_DISMISS = 2005
         private const val WAKELOCK_TIMEOUT_MS = 3 * 60 * 60 * 1000L
 
-        private val THUMBNAIL_NAMES = listOf("maxresdefault", "hq720", "mqdefault", "hqdefault")
-        private const val THUMBNAIL_MAX_WIDTH = 640
+        // mqdefault (320x180 16:9, ~15KB, zero 404s) first -> hqdefault fallback
+        private val THUMBNAIL_NAMES = listOf("mqdefault", "hqdefault")
+        private const val THUMBNAIL_MAX_WIDTH = 480
+        private const val THUMBNAIL_MAX_BYTES = 512 * 1024
+        private const val ART_CACHE_ENTRIES = 8
+        private const val STATE_POS_DRIFT_MS = 3000L
+        private const val STATE_HEARTBEAT_MS = 15_000L
 
         @Volatile
-        var commandListener: CommandListener? = null
+        private var commandListenerRef: WeakReference<CommandListener>? = null
+
+        var commandListener: CommandListener?
+            get() = commandListenerRef?.get()
+            set(value) {
+                commandListenerRef = if (value != null) WeakReference(value) else null
+            }
     }
 
     private lateinit var mediaSession: MediaSessionCompat
@@ -94,11 +117,20 @@ class MediaService : Service() {
     private var lastNotifPlaying: Boolean? = null
     private var lastNotifArt: Bitmap? = null
 
+    private var lastStatePlaying: Boolean? = null
+    private var lastStatePosMs: Long = 0L
+    private var lastStateUpdateElapsedMs: Long = 0L
+
+    @Volatile
     private var currentVideoId: String? = null
     private var artBitmap: Bitmap? = null
     private var artVideoId: String? = null
     private var loadingArtVideoId: String? = null
-    private val artExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private var currentArtFuture: Future<*>? = null
+    private val artCache = LruCache<String, Bitmap>(ART_CACHE_ENTRIES)
+    private val artExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "LiteTube-MediaArt").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
@@ -150,9 +182,9 @@ class MediaService : Service() {
                 }
 
                 override fun onSeekTo(pos: Long) {
-                    positionMs = pos
-                    commandListener?.onMediaSeekTo(pos)
-                    updatePlaybackState()
+                    positionMs = pos.coerceAtLeast(0L)
+                    commandListener?.onMediaSeekTo(positionMs)
+                    updatePlaybackState(force = true)
                 }
 
                 override fun onStop() {
@@ -178,36 +210,67 @@ class MediaService : Service() {
             ACTION_STOP -> {
                 stopPlayback()
             }
+            ACTION_NOTIF_DISMISS -> {
+                commandListener?.onMediaPause()
+                stopPlayback()
+            }
             ACTION_NOTIF_PLAY -> {
                 if (!isForeground) return START_NOT_STICKY
-                commandListener?.onMediaPlay()
+                val listener = commandListener
+                if (listener == null) {
+                    stopPlayback()
+                    return START_NOT_STICKY
+                }
+                listener.onMediaPlay()
                 applyLocalPlayState(true)
             }
             ACTION_NOTIF_PAUSE -> {
                 if (!isForeground) return START_NOT_STICKY
-                commandListener?.onMediaPause()
+                val listener = commandListener
+                if (listener == null) {
+                    stopPlayback()
+                    return START_NOT_STICKY
+                }
+                listener.onMediaPause()
                 applyLocalPlayState(false)
             }
             ACTION_NOTIF_NEXT -> {
                 if (!isForeground) return START_NOT_STICKY
-                commandListener?.onMediaNext()
+                val listener = commandListener
+                if (listener == null) {
+                    stopPlayback()
+                    return START_NOT_STICKY
+                }
+                listener.onMediaNext()
             }
             ACTION_NOTIF_PREV -> {
                 if (!isForeground) return START_NOT_STICKY
-                commandListener?.onMediaPrevious()
+                val listener = commandListener
+                if (listener == null) {
+                    stopPlayback()
+                    return START_NOT_STICKY
+                }
+                listener.onMediaPrevious()
             }
         }
         return START_NOT_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        commandListener?.onMediaPause()
+        stopPlayback()
+        super.onTaskRemoved(rootIntent)
+    }
+
     private fun applyLocalPlayState(playing: Boolean) {
         isPlaying = playing
         syncWakeLockAndNoisyReceiver()
-        updatePlaybackState()
+        updatePlaybackState(force = true)
         updateNotification(forceForeground = false, forceNotify = true)
     }
 
     private fun handlePlaybackIntent(intent: Intent, forceEnsureForeground: Boolean) {
+        val prevPlaying = isPlaying
         intent.getStringExtra(EXTRA_TITLE)?.let {
             if (it.isNotEmpty()) currentTitle = it
         }
@@ -220,21 +283,24 @@ class MediaService : Service() {
             isPlaying = true
         }
         if (intent.hasExtra(EXTRA_POSITION_MS)) {
-            positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs)
+            positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs).coerceAtLeast(0L)
         }
         if (intent.hasExtra(EXTRA_DURATION_MS)) {
             durationMs = intent.getLongExtra(EXTRA_DURATION_MS, durationMs)
         }
-        val videoId = intent.getStringExtra(EXTRA_VIDEO_ID)
-        if (!videoId.isNullOrEmpty() && videoId != currentVideoId) {
-            currentVideoId = videoId
-            loadArtwork(videoId)
+
+        var videoChanged = false
+        val rawVideoId = intent.getStringExtra(EXTRA_VIDEO_ID)?.trim()
+        if (!rawVideoId.isNullOrEmpty() && UrlUtils.isValidVideoId(rawVideoId) && rawVideoId != currentVideoId) {
+            currentVideoId = rawVideoId
+            videoChanged = true
+            loadArtwork(rawVideoId)
             if (isPlaying) refreshWakeLock()
         }
 
         syncWakeLockAndNoisyReceiver()
         updateMetadata()
-        updatePlaybackState()
+        updatePlaybackState(force = forceEnsureForeground || videoChanged || isPlaying != prevPlaying)
         updateNotification(forceForeground = forceEnsureForeground, forceNotify = false)
     }
 
@@ -269,42 +335,87 @@ class MediaService : Service() {
         noisyReceiverRegistered = false
     }
 
-    private fun currentArt(): Bitmap? =
-        if (artBitmap != null && artVideoId != null && artVideoId == currentVideoId) artBitmap else null
+    private fun currentArt(): Bitmap? {
+        val bmp = artBitmap
+        return if (bmp != null && !bmp.isRecycled && artVideoId != null && artVideoId == currentVideoId) {
+            bmp
+        } else {
+            null
+        }
+    }
 
     private fun loadArtwork(videoId: String) {
-        if (videoId == artVideoId || videoId == loadingArtVideoId) return
+        if (!UrlUtils.isValidVideoId(videoId)) return
+        if (videoId == artVideoId && artBitmap != null && artBitmap?.isRecycled == false) return
+
+        val cached = artCache.get(videoId)
+        if (cached != null && !cached.isRecycled) {
+            artBitmap = cached
+            artVideoId = videoId
+            loadingArtVideoId = null
+            currentArtFuture?.cancel(true)
+            currentArtFuture = null
+            return
+        }
+
+        if (videoId == loadingArtVideoId) return
+        currentArtFuture?.cancel(true)
         loadingArtVideoId = videoId
-        artExecutor.execute {
-            val bitmap = fetchThumbnail(videoId)
-            mainHandler.post {
-                if (loadingArtVideoId == videoId) loadingArtVideoId = null
-                if (bitmap == null || isSessionReleased || videoId != currentVideoId) {
-                    return@post
+        currentArtFuture = try {
+            artExecutor.submit {
+                if (videoId != currentVideoId || Thread.currentThread().isInterrupted) return@submit
+                val bitmap = fetchThumbnail(videoId)
+                mainHandler.post {
+                    if (loadingArtVideoId == videoId) loadingArtVideoId = null
+                    if (bitmap == null || isSessionReleased) return@post
+                    artCache.put(videoId, bitmap)
+                    if (videoId != currentVideoId) return@post
+                    artBitmap = bitmap
+                    artVideoId = videoId
+                    updateMetadata()
+                    updateNotification(forceForeground = false, forceNotify = true)
                 }
-                artBitmap = bitmap
-                artVideoId = videoId
-                updateMetadata()
-                updateNotification(forceForeground = false, forceNotify = true)
             }
+        } catch (_: RejectedExecutionException) {
+            loadingArtVideoId = null
+            null
         }
     }
 
     private fun fetchThumbnail(videoId: String): Bitmap? {
         for (name in THUMBNAIL_NAMES) {
+            if (videoId != currentVideoId || Thread.currentThread().isInterrupted) return null
             var conn: HttpURLConnection? = null
+            var shouldDisconnect = false
             try {
                 conn = (URL("https://i.ytimg.com/vi/$videoId/$name.jpg").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000
-                    readTimeout = 7000
+                    connectTimeout = 4000
+                    readTimeout = 5000
                     instanceFollowRedirects = true
                 }
-                if (conn.responseCode != HttpURLConnection.HTTP_OK) continue
-                val decoded = conn.inputStream.use { BitmapFactory.decodeStream(it) } ?: continue
-                if (decoded.width <= 120) {
-                    decoded.recycle()
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                    drainErrorStream(conn)
                     continue
                 }
+                val bytes = conn.inputStream.use { readBoundedBytes(it, THUMBNAIL_MAX_BYTES) }
+                if (bytes == null || bytes.isEmpty() || videoId != currentVideoId || Thread.currentThread().isInterrupted) {
+                    if (bytes == null) shouldDisconnect = true
+                    return null
+                }
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 120 || bounds.outHeight <= 0) continue
+
+                var sampleSize = 1
+                while ((bounds.outWidth / sampleSize) > THUMBNAIL_MAX_WIDTH * 2) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inSampleSize = sampleSize
+                }
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: continue
                 return if (decoded.width > THUMBNAIL_MAX_WIDTH) {
                     val h = (decoded.height * THUMBNAIL_MAX_WIDTH.toFloat() / decoded.width).toInt().coerceAtLeast(1)
                     val scaled = Bitmap.createScaledBitmap(decoded, THUMBNAIL_MAX_WIDTH, h, true)
@@ -314,11 +425,41 @@ class MediaService : Service() {
                     decoded
                 }
             } catch (_: Exception) {
+                shouldDisconnect = true
             } finally {
-                conn?.disconnect()
+                if (shouldDisconnect) conn?.disconnect()
             }
         }
         return null
+    }
+
+    private fun readBoundedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun drainErrorStream(conn: HttpURLConnection) {
+        try {
+            val err = conn.errorStream ?: return
+            err.use { input ->
+                val buf = ByteArray(1024)
+                var drained = 0
+                while (drained < 8 * 1024) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    drained += n
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     private fun updateMetadata() {
@@ -346,8 +487,21 @@ class MediaService : Service() {
         mediaSession.setMetadata(builder.build())
     }
 
-    private fun updatePlaybackState() {
+    private fun updatePlaybackState(force: Boolean = false) {
         if (isSessionReleased) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastStatePlaying == isPlaying) {
+            if (!isPlaying) return
+            val elapsed = (now - lastStateUpdateElapsedMs).coerceAtLeast(0L)
+            val expectedPos = lastStatePosMs + elapsed
+            if (elapsed < STATE_HEARTBEAT_MS && abs(positionMs - expectedPos) < STATE_POS_DRIFT_MS) {
+                return
+            }
+        }
+        lastStatePlaying = isPlaying
+        lastStatePosMs = positionMs
+        lastStateUpdateElapsedMs = now
+
         val actions = PlaybackStateCompat.ACTION_PLAY or
             PlaybackStateCompat.ACTION_PAUSE or
             PlaybackStateCompat.ACTION_PLAY_PAUSE or
@@ -420,6 +574,7 @@ class MediaService : Service() {
             .setContentTitle(currentTitle)
             .setContentText(currentChannel.ifEmpty { "LiteTube" })
             .setContentIntent(contentPendingIntent)
+            .setDeleteIntent(buildServiceActionPendingIntent(ACTION_NOTIF_DISMISS, REQUEST_CODE_DISMISS))
             .setOngoing(isPlaying)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -467,7 +622,10 @@ class MediaService : Service() {
                 nm.notify(NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w(TAG, "startForeground/notify failed: ${e.message}")
+            if (!isForeground || forceForeground) {
+                stopPlayback()
+            }
         }
     }
 
@@ -503,6 +661,8 @@ class MediaService : Service() {
 
     private fun stopPlayback() {
         try {
+            currentArtFuture?.cancel(true)
+            currentArtFuture = null
             unregisterNoisyReceiver()
             releaseWakeLock()
             if (isForeground) {
@@ -518,6 +678,9 @@ class MediaService : Service() {
             lastNotifChannel = null
             lastNotifPlaying = null
             lastNotifArt = null
+            lastStatePlaying = null
+            lastStatePosMs = 0L
+            lastStateUpdateElapsedMs = 0L
             artBitmap = null
             artVideoId = null
             currentVideoId = null
@@ -544,6 +707,7 @@ class MediaService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         stopPlayback()
+        artCache.evictAll()
         artExecutor.shutdownNow()
         super.onDestroy()
     }

@@ -27,6 +27,10 @@ val hasReleaseKeystore = releaseStoreFile != null &&
     releaseKeyAlias != null &&
     releaseKeyPassword != null
 
+val strictReleaseSigning = providers.gradleProperty("strictReleaseSigning")
+    .orNull
+    .equals("true", ignoreCase = true)
+
 android {
     namespace = "com.kaz.litetube"
     compileSdk = 34
@@ -48,7 +52,7 @@ android {
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
-                enableV1Signing = true
+                enableV1Signing = false
                 enableV2Signing = true
                 enableV3Signing = true
             }
@@ -65,6 +69,10 @@ android {
             )
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
+            } else if (strictReleaseSigning) {
+                error(
+                    "[LiteTube] strictReleaseSigning=true nhưng thiếu cấu hình Release Keystore (keystore.properties hoặc biến môi trường KEYSTORE_*)."
+                )
             } else {
                 logger.lifecycle("[LiteTube] Release keystore chưa được cấu hình; tạm fallback sang debug signingConfig.")
                 signingConfigs.getByName("debug")

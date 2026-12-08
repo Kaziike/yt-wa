@@ -2,6 +2,7 @@ package com.kaz.litetube.view
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -17,11 +18,11 @@ class DraggablePlayerLayout @JvmOverloads constructor(
 
     var canDragDown: (() -> Boolean)? = null
     var videoZoneBottomProvider: (() -> Float)? = null
+    var onVideoZoneTouchDown: (() -> Unit)? = null
     var onDragOffset: ((deltaY: Float) -> Unit)? = null
     var onDragFinished: ((shouldCollapse: Boolean) -> Unit)? = null
 
-    private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
-    private val density: Float = context.resources.displayMetrics.density
+    private var touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
 
     private var downRawX = 0f
     private var downRawY = 0f
@@ -30,6 +31,16 @@ class DraggablePlayerLayout @JvmOverloads constructor(
     private var gestureLockedOtherAxis = false
     private var isDraggingDown = false
     private var velocityTracker: VelocityTracker? = null
+
+    override fun onConfigurationChanged(newConfig: Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    }
+
+    override fun onDetachedFromWindow() {
+        resetTouchState()
+        super.onDetachedFromWindow()
+    }
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
         if (touchStartedInVideoZone && !gestureLockedOtherAxis) return
@@ -56,6 +67,7 @@ class DraggablePlayerLayout @JvmOverloads constructor(
                 recycleVelocityTracker()
                 if (touchStartedInVideoZone) {
                     velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                    onVideoZoneTouchDown?.invoke()
                 }
                 return false
             }
@@ -108,9 +120,10 @@ class DraggablePlayerLayout @JvmOverloads constructor(
                 vt?.computeCurrentVelocity(1000)
                 val yVelocity = vt?.yVelocity ?: 0f
 
-                val collapseDistanceThreshold = 72f * density
-                val flingVelocityThreshold = 650f * density
-                val minFlingDrag = 20f * density
+                val currentDensity = resources.displayMetrics.density
+                val collapseDistanceThreshold = 72f * currentDensity
+                val flingVelocityThreshold = 650f * currentDensity
+                val minFlingDrag = 20f * currentDensity
 
                 val shouldCollapse = totalDragY > collapseDistanceThreshold ||
                     (totalDragY > minFlingDrag && yVelocity > flingVelocityThreshold)

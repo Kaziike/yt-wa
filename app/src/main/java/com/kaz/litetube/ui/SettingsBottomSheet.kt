@@ -9,10 +9,13 @@ import com.kaz.litetube.databinding.DialogSettingsBinding
 import com.kaz.litetube.network.AdBlockEngine
 import com.kaz.litetube.network.WebResourceCacheManager
 import com.kaz.litetube.settings.AppSettings
+import java.lang.ref.WeakReference
 
 object SettingsBottomSheet {
 
     private const val AMBIENT_BLUR_STEP_PX = 5
+
+    private var activeDialogRef: WeakReference<BottomSheetDialog>? = null
 
     fun show(
         activity: AppCompatActivity,
@@ -22,10 +25,21 @@ object SettingsBottomSheet {
         onDownloadCurrentVideo: (() -> Unit)? = null
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
+        if (activeDialogRef?.get()?.isShowing == true) return
 
         val dialog = BottomSheetDialog(activity)
         val binding = DialogSettingsBinding.inflate(activity.layoutInflater)
         dialog.setContentView(binding.root)
+        activeDialogRef = WeakReference(dialog)
+        dialog.setOnDismissListener {
+            if (activeDialogRef?.get() === dialog) {
+                activeDialogRef = null
+            }
+        }
+
+        val activityRef = WeakReference(activity)
+        val dialogRef = WeakReference(dialog)
+        val bindingRef = WeakReference(binding)
 
         binding.switchAdBlock.isChecked = AppSettings.isAdBlockEnabled(activity)
         binding.switchSponsorBlock.isChecked = AppSettings.isSponsorBlockEnabled(activity)
@@ -34,9 +48,11 @@ object SettingsBottomSheet {
         binding.switchAutoPip.isChecked = AppSettings.isAutoPipEnabled(activity)
         binding.switchPreloadCache.isChecked = AppSettings.isPreloadCacheEnabled(activity)
 
-        fun formatAmbientBlurLabel(px: Int): String = when (px) {
-            0 -> activity.getString(R.string.setting_ambient_blur_off)
-            AppSettings.DEFAULT_AMBIENT_BLUR_PX -> activity.getString(R.string.setting_ambient_blur_default, px)
+        val defaultBlurPx = AppSettings.getDefaultAmbientBlurPx(activity)
+
+        fun formatAmbientBlurLabel(px: Int): String = when {
+            px == 0 -> activity.getString(R.string.setting_ambient_blur_off)
+            px == defaultBlurPx -> activity.getString(R.string.setting_ambient_blur_default, px)
             else -> activity.getString(R.string.setting_ambient_blur_value, px)
         }
 
@@ -61,9 +77,12 @@ object SettingsBottomSheet {
         })
 
         fun refreshCacheLabel() {
-            AppSettings.computeFormattedCacheSizeAsync(activity) { formattedSize ->
-                if (dialog.isShowing) {
-                    binding.tvCacheSize.text = activity.getString(R.string.setting_cache_size_format, formattedSize)
+            AppSettings.computeFormattedCacheSizeAsync(activity.applicationContext) { formattedSize ->
+                val act = activityRef.get() ?: return@computeFormattedCacheSizeAsync
+                val dlg = dialogRef.get() ?: return@computeFormattedCacheSizeAsync
+                val bnd = bindingRef.get() ?: return@computeFormattedCacheSizeAsync
+                if (dlg.isShowing && !act.isFinishing && !act.isDestroyed) {
+                    bnd.tvCacheSize.text = act.getString(R.string.setting_cache_size_format, formattedSize)
                 }
             }
         }
@@ -105,10 +124,13 @@ object SettingsBottomSheet {
         binding.btnClearCache.setOnClickListener {
             binding.btnClearCache.isEnabled = false
             onClearWebViewsCache()
-            AppSettings.clearAppCacheAsync(activity) { formattedSize ->
-                if (dialog.isShowing) {
-                    binding.tvCacheSize.text = activity.getString(R.string.setting_cache_size_format, formattedSize)
-                    binding.btnClearCache.isEnabled = true
+            AppSettings.clearAppCacheAsync(activity.applicationContext) { formattedSize ->
+                val act = activityRef.get() ?: return@clearAppCacheAsync
+                val dlg = dialogRef.get() ?: return@clearAppCacheAsync
+                val bnd = bindingRef.get() ?: return@clearAppCacheAsync
+                if (dlg.isShowing && !act.isFinishing && !act.isDestroyed) {
+                    bnd.tvCacheSize.text = act.getString(R.string.setting_cache_size_format, formattedSize)
+                    bnd.btnClearCache.isEnabled = true
                 }
             }
         }

@@ -1,169 +1,143 @@
 ﻿# Luồng Dữ Liệu & Quy Trình Tương Tác (Data Flow)
 
-Tài liệu này mô tả chi tiết các chuỗi sự kiện, luồng xử lý dữ liệu và giao thức IPC (Inter-Process Communication) giữa người dùng, hệ điều hành Android, Native Kotlin và Web Engine của ứng dụng **LiteTube**.
+Tài liệu này mô tả chi tiết các chuỗi sự kiện, luồng xử lý dữ liệu và giao thức IPC giữa người dùng, hệ điều hành Android, tầng Native Kotlin và Web Engine trong **LiteTube**.
 
 ---
 
-## 1. Luồng 1: Bấm Xem Video & Kích Hoạt In-App MiniPlayer 2 Tầng
+## 1. Luồng 1: Bấm Xem Video, Lazy Player & Chuyển Video SPA
 
-Quy trình người dùng bấm vào một video trên trang chủ và hệ thống mở lớp phát nổi đè lên mà không làm mất trang chủ bên dưới:
+Quy trình khi người dùng chạm vào một video trên trang chủ (`browseWebView`) và mở hoặc chuyển video trên tầng phát (`playerWebView`) mà vẫn giữ nguyên feed trang chủ:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Người Dùng
+    actor User as Nguoi Dung
     participant BrowseWeb as webView (Browse)
-    participant Interceptor as browseWatchInterceptorJs
-    participant NativeBridge as AndroidBridge (IPC)
+    participant Interceptor as browse_interceptor.js
+    participant Bridge as WebBridge (__ltNative)
     participant Main as MainActivity
-    participant PlayerPanel as playerPanel (Layer 2)
-    participant PlayerWeb as playerWebView (Player)
+    participant Sheet as PlayerSheetController
+    participant PlayerWeb as playerWebView (Lazy)
 
-    User->>BrowseWeb: Chạm vào thumbnail video (/watch?v=...)
-    BrowseWeb->>Interceptor: Bắt sự kiện click tại Capture Phase
-    Note over Interceptor: Kiểm tra URL chứa /watch & không chứa /shorts/
+    User->>BrowseWeb: Cham vao video (/watch?v=...)
+    BrowseWeb->>Interceptor: Bat click Capture Phase (bo qua kenh, nut 3 cham, Shorts)
     Interceptor->>BrowseWeb: e.preventDefault() & stopImmediatePropagation()
-    Note over BrowseWeb: Giữ nguyên vị trí cuộn & feed trang chủ 100%!
-    Interceptor->>NativeBridge: window.AndroidBridge.openWatchLayer(fullUrl)
-    NativeBridge->>Main: runOnUiThread { openVideoPlayer(url) }
-    
-    Main->>PlayerPanel: Đặt layoutParams.height = MATCH_PARENT, gravity = TOP
-    Main->>PlayerPanel: visibility = VISIBLE, translationY = 0f
-    Main->>Main: panelState = PanelState.EXPANDED
-    Main->>PlayerWeb: loadUrl(fullUrl)
-    Note over PlayerWeb: Bắt đầu phát video trên tầng nổi!
+    Interceptor->>Bridge: __ltNative.postMessage({type:"openWatchLayer", url})
+    Bridge->>Main: UrlUtils.normalizeWatchUrl(url) -> openVideoPlayer(url)
+    Main->>Main: ensurePlayerWebView() (tao luoi tai playerPanel index 0)
+    Main->>Sheet: openVideo(url)
+    Sheet->>BrowseWeb: pauseRendering() (tiet kiem GPU khi EXPANDED)
+    alt playerWebView dang o trang m.youtube.com
+        Sheet->>PlayerWeb: __liteTube.navigateWatch(relPath) + watchdog 600ms
+        Note over PlayerWeb: Chuyen SPA trong ytm-app khong reload tai lieu!
+        PlayerWeb-->>Sheet: onPlayerUrlNavigated() huy watchdog
+    else Lan dau mo / fallback het 600ms
+        Sheet->>PlayerWeb: loadUrl(fullUrl)
+    end
 ```
 
 ---
 
-## 2. Luồng 2: Thu Nhỏ Video Thành MiniPlayer & Bung To Lại
+## 2. Luồng 2: Thu Nhỏ MiniPlayer, Đánh Thức Browse & Warm-Keep
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Người Dùng
-    participant Main as MainActivity
-    participant PlayerPanel as playerPanel
+    actor User as Nguoi Dung
+    participant Drag as DraggablePlayerLayout
+    participant Sheet as PlayerSheetController
     participant PlayerWeb as playerWebView
-    participant MiniBar as miniPlayerBar
     participant BrowseWeb as webView (Browse)
+    participant Coord as PlaybackCoordinator
 
     rect rgb(30, 30, 45)
-    note right of User: Giai đoạn 1: Thu nhỏ (Collapse)
-    User->>Main: Vuốt mép video xuống hoặc bấm nút mũi tên [∨]
-    Main->>Main: panelState = PanelState.COLLAPSED
-    Main->>MiniBar: visibility = VISIBLE
-    Main->>PlayerPanel: Animate trượt xuống targetY (H - 64dp) trong 260ms
-    Main->>PlayerWeb: Animate scale thu nhỏ vào khung 104dp bên trái
-    Main->>PlayerPanel: withEndAction: height = 64dp, gravity = BOTTOM, translationY = 0f
-    Note over BrowseWeb: Toàn bộ vùng màn hình phía trên hoàn toàn tự do nhận cảm ứng!
+    note right of User: Giai doan 1: Vuot xuong / Thu nho (Collapse)
+    User->>Drag: Cham ACTION_DOWN tren vung video
+    Drag->>BrowseWeb: onVideoZoneTouchDown -> resumeRendering() tuc thi
+    User->>Sheet: Hoan tat vuot xuong hoac bam nut thu nho
+    Sheet->>PlayerWeb: __liteTube.setMiniMode(true) (an feed duoi player)
+    Sheet->>Sheet: Animate playerPanel -> 64dp Gravity.BOTTOM (giai phong touch phia tren)
     end
 
     rect rgb(30, 45, 30)
-    note right of User: Giai đoạn 2: Bung to lại (Expand)
-    User->>MiniBar: Chạm vào thanh MiniPlayer hoặc vuốt lên
-    Main->>Main: panelState = PanelState.EXPANDED
-    Main->>PlayerPanel: height = MATCH_PARENT, gravity = TOP, translationY = targetY
-    Main->>PlayerPanel: Animate trượt lên translationY = 0f trong 260ms
-    Main->>PlayerWeb: Animate scale to về 1.0f
-    Main->>MiniBar: visibility = GONE
+    note right of User: Giai doan 2: Bung to lai (Expand)
+    User->>Sheet: Cham thanh MiniPlayer hoac vuot len
+    Sheet->>PlayerWeb: __liteTube.setMiniMode(false)
+    Sheet->>Sheet: Animate playerPanel -> MATCH_PARENT
+    Sheet->>BrowseWeb: pauseRendering()
     end
 
     rect rgb(45, 30, 30)
-    note right of User: Giai đoạn 3: Đóng hẳn (Close)
-    User->>MiniBar: Nhấn nút đóng [✕]
-    Main->>PlayerPanel: Animate trượt hẳn xuống mép dưới màn hình (H)
-    Main->>PlayerPanel: withEndAction: visibility = GONE
-    Main->>PlayerWeb: loadUrl("about:blank")
-    Main->>Main: stopMediaService() & updatePipParams()
+    note right of User: Giai doan 3: Dong han (Close + Warm-Keep)
+    User->>Sheet: Bam nut [X]
+    Sheet->>PlayerWeb: __liteTube.stopAndReleaseMedia() + pauseRendering()
+    Sheet->>Coord: stopMediaService() (stopService)
+    Note over Sheet: Giu am playerWebView 30s (low-mem) / 90s (thuong)<br>hoac xa ngay ve about:blank khi onTrimMemory
     end
 ```
 
 ---
 
-## 3. Luồng 3: Điều Khiển Media Từ Hệ Thống (Lockscreen, Notification, Bluetooth)
+## 3. Luồng 3: MediaSession, Background Audio & Android 12–15 FGS
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Người Dùng
-    participant SystemUI as Màn hình khóa / Notification / Tai nghe
-    participant MediaSvc as MediaService (MediaSessionCompat)
-    participant Receiver as mediaActionReceiver (MainActivity)
-    participant PiPJs as pip_controller.js
-    participant Video as HTMLMediaElement (<video>)
+    actor User as Nguoi Dung
+    participant SystemUI as Lockscreen / Notification / Bluetooth
+    participant Main as MainActivity
+    participant Coord as PlaybackCoordinator
+    participant MediaSvc as MediaService (FGS mediaPlayback)
+    participant PiPJs as yt_core_bridge + pip_controller
 
-    User->>SystemUI: Nhấn nút Play / Pause / Next / Seek
-    SystemUI->>MediaSvc: MediaSessionCompat.Callback (onPlay, onPause, onSeekTo...)
-    MediaSvc->>Receiver: Gửi Broadcast (ACTION_MEDIA_PLAY / PAUSE / SEEK)
-    Receiver->>PiPJs: runPipCommand("play" / "pause" / "seekTo(pos)")
-    PiPJs->>Video: Gọi native HTMLMediaElement.prototype.play() / pause()
-    Video-->>PiPJs: Bắn sự kiện timeupdate / play / pause
-    PiPJs->>MediaSvc: Đồng bộ trạng thái mới qua AndroidBridge
-    MediaSvc->>SystemUI: Cập nhật PlaybackState & Notification thời gian thực
+    Note over Main,MediaSvc: Khi roi ung dung (onPause) luc video dang phat:
+    Main->>Coord: onActivityPaused()
+    Coord->>MediaSvc: Pre-start Foreground Service trong cua so foreground (an toan Android 12-15)
+    User->>SystemUI: Nhan Play / Pause / Next / Prev / Seek / Vuot tat thong bao
+    SystemUI->>MediaSvc: MediaSessionCompat.Callback hoac PendingIntent.getService
+    MediaSvc->>Coord: CommandListener (WeakReference trong cung tien trinh)
+    Coord->>PiPJs: runPipCommand("play" / "pause" / "seekTo(clampedMs)" / ...)
+    PiPJs-->>Coord: __ltNative onMediaState (chong bao 1Hz: drift 3.5s / heartbeat 15s)
+    Coord->>MediaSvc: Cap nhat trang thai co dedupe + anh bia LruCache RGB_565
 ```
 
 ---
 
-## 4. Luồng 4: Bộ Nhớ Đệm Tài Nguyên Tĩnh (Static Preload Cache)
+## 4. Luồng 4: Lọc Mạng, SponsorBlock, Return YouTube Dislike & Tải Video Native
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant WebView as Chromium Web Engine
-    participant Client as AppWebViewClient (shouldInterceptRequest)
-    participant CacheMgr as WebResourceCacheManager
-    participant Disk as Bộ nhớ cục bộ (cacheDir/yt_static_cache/)
-    participant Network as Máy chủ YouTube CDN
-
-    WebView->>Client: shouldInterceptRequest(url)
-    Client->>CacheMgr: WebResourceCacheManager.intercept(request)
-    CacheMgr->>CacheMgr: Tính SHA-256(url) & kiểm tra loại file tĩnh
-    alt Đã tồn tại trong Disk Cache
-        CacheMgr->>Disk: Đọc file nhị phân từ ổ đĩa
-        Disk-->>CacheMgr: Trả về InputStream
-        CacheMgr-->>Client: WebResourceResponse(mime, "UTF-8", stream) (0ms delay)
-        Client-->>WebView: Trả dữ liệu ngay lập tức, không tốn data mạng!
-    else Chưa có trong Cache
-        CacheMgr-->>Client: Trả về null
-        Client->>Network: Tải dữ liệu từ mạng qua Chromium Engine
-        Network-->>CacheMgr: Tải hoàn tất -> Lưu vào Disk Cache cho các lần sau
-    end
-```
-
----
-
-## 5. Luồng 5: SponsorBlock, Return YouTube Dislike & Tải Video Xuống
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User as Người Dùng
-    participant Web as WebView Scriptlets<br>(sponsorblock / return_dislike / download_button)
-    participant Bridge as WebBridge (AndroidBridge)
+    actor User as Nguoi Dung
+    participant Web as Scriptlets<br>(sponsorblock / return_dislike / download_button)
+    participant Bridge as WebBridge (__ltNative)
     participant Main as MainActivity
     participant Clients as SponsorBlockClient / ReturnDislikeClient
     participant DL as DownloadBottomSheet + VideoStreamExtractor
-    participant Svc as VideoDownloadService + MediaMuxer
+    participant Svc as VideoDownloadService + MediaMuxerHelper
+    participant Store as DownloadStorageHelper
 
     rect rgb(28, 38, 28)
-    note right of Web: SponsorBlock & Return YouTube Dislike (vượt CSP bằng Native HTTP)
+    note right of Web: SponsorBlock & RYD (Native HTTP vuot CSP connect-src)
     Web->>Bridge: fetchSponsorSegments(videoId) / fetchDislikeCount(videoId)
-    Bridge->>Main: onFetchSponsorSegments / onFetchDislikeCount
-    Main->>Clients: Gọi API ngoài luồng UI (SHA-256 4-char prefix cho SponsorBlock)
-    Clients-->>Main: Kết quả JSON (có cache LRU)
-    Main-->>Web: evaluateJavascript(__liteTubeSponsor.onSegments / __liteTubeRyd.onVotes)
+    Bridge->>Main: Xac thuc isValidVideoId & origin YouTube
+    Main->>Clients: Native HTTP (SHA-256 4-char prefix + JsonReader / 429 backoff + LRU)
+    Clients-->>Main: JSON ket qua (hoac null khi loi de mo khoa retry)
+    Main-->>Web: evaluateJavascript (JSON.parse(JSONObject.quote(...)) + WeakReference)
     end
 
     rect rgb(38, 28, 28)
-    note right of User: Tải Video & Âm Thanh Xuống
-    User->>Web: Chạm nút "Tải xuống" (hoặc nút Download mặc định)
+    note right of User: Tai Video & Am Thanh (HW-Aware + B-frame PTS)
+    User->>Web: Cham muc "Tai xuong" trong menu (...) hoac nut Shorts
     Web->>Bridge: requestDownload(videoId, title, channel)
-    Bridge->>Main: onRequestDownload(...)
-    Main->>DL: Mở DownloadBottomSheet & gọi NewPipeExtractor trích xuất luồng
-    User->>DL: Chọn chất lượng (MP4 1080p/720p/360p, WebM, hoặc M4A)
+    Bridge->>DL: Mo DownloadBottomSheet + extractAsync (Future co the huy)
+    DL->>DL: NewPipeExtractor v0.27.1 + MediaCodecList HW rank (tranh SW AV1)
+    User->>DL: Chon chat luong (MP4 / WebM / M4A)
     DL->>Svc: VideoDownloadService.enqueue(title, option)
-    Svc->>Svc: Tải Range-chunked -> MediaMuxer ghép video+audio (nếu adaptive)
-    Svc->>User: Lưu Downloads/LiteTube (MediaStore) & hiện thông báo hoàn tất
+    Svc->>Store: StatFs pre-flight check -> tai 8MB Keep-Alive vao noBackupFilesDir/dl_tmp
+    Note over Svc: Kiem tra Content-Range + tu refresh URL 1 lan khi HTTP 403
+    Svc->>Svc: MediaMuxerHelper + MuxTimestampNormalizer (bao toan B-frame PTS -> MP4 ctts)
+    Svc->>Svc: Xoa ngay videoTemp & audioTemp sau mux (giam dinh dia 3x -> 2x)
+    Svc->>Store: Copy 256KB + fsync vao Downloads/LiteTube (MediaStore / atomic rename)
     end
 ```

@@ -20,6 +20,7 @@ class NewPipeHttpDownloader private constructor() : Downloader() {
 
         private const val CONNECT_TIMEOUT_MS = 12000
         private const val READ_TIMEOUT_MS = 20000
+        private const val MAX_RESPONSE_BODY_BYTES = 10 * 1024 * 1024
 
         @Volatile
         private var initialized = false
@@ -44,6 +45,7 @@ class NewPipeHttpDownloader private constructor() : Downloader() {
         val dataToSend = request.dataToSend()
 
         var conn: HttpURLConnection? = null
+        var drainedCleanly = false
         try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = httpMethod
@@ -52,10 +54,13 @@ class NewPipeHttpDownloader private constructor() : Downloader() {
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept-Encoding", "gzip")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
             }
 
             for ((headerName, values) in headers) {
                 if (headerName.isNullOrBlank() || values.isNullOrEmpty()) continue
+                // Keep Accept-Encoding pinned to gzip so we never receive unhandled encodings (br/zstd)
+                if (headerName.equals("Accept-Encoding", ignoreCase = true)) continue
                 conn.setRequestProperty(headerName, values[0])
                 for (i in 1 until values.size) {
                     conn.addRequestProperty(headerName, values[i])
@@ -73,6 +78,7 @@ class NewPipeHttpDownloader private constructor() : Downloader() {
 
             val code = conn.responseCode
             if (code == 429) {
+                try { conn.errorStream?.close() } catch (_: Exception) {}
                 throw ReCaptchaException("reCaptcha Challenge requested", url)
             }
 
@@ -101,9 +107,14 @@ class NewPipeHttpDownloader private constructor() : Downloader() {
                 decodedStream.use { input ->
                     val baos = ByteArrayOutputStream()
                     val buf = ByteArray(8192)
+                    var totalRead = 0
                     while (true) {
                         val read = input.read(buf)
                         if (read <= 0) break
+                        totalRead += read
+                        if (totalRead > MAX_RESPONSE_BODY_BYTES) {
+                            throw IOException("Phản hồi máy chủ vượt quá giới hạn cho phép ($MAX_RESPONSE_BODY_BYTES bytes)")
+                        }
                         baos.write(buf, 0, read)
                     }
                     baos.toString("UTF-8")
@@ -112,9 +123,13 @@ class NewPipeHttpDownloader private constructor() : Downloader() {
                 ""
             }
 
+            // Closing the fully drained stream returns the socket to Android's HTTP/1.1 Keep-Alive pool.
+            drainedCleanly = true
             return Response(code, responseMessage, responseHeaders, body, latestUrl)
         } finally {
-            conn?.disconnect()
+            if (!drainedCleanly) {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
         }
     }
 }

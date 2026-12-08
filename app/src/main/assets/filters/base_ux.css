@@ -1,12 +1,4 @@
-html,
-body,
-a,
-button,
-div,
-span,
-[role="button"],
-[role="link"],
-[tabindex] {
+html {
     -webkit-tap-highlight-color: transparent !important;
 }
 
@@ -29,14 +21,15 @@ a[href*="/watch"] .yt-spec-touch-feedback-shape {
 }
 
 html:not([data-litetube-user-muted]) .ytp-unmute:not(.ytp-mute-button),
-html:not([data-litetube-user-muted]) button.ytp-unmute:not(.ytp-mute-button),
 html:not([data-litetube-user-muted]) .ytm-unmute-button:not(.ytp-mute-button),
 html:not([data-litetube-user-muted]) ytm-sound-off-button-renderer,
 html:not([data-litetube-user-muted]) .ytp-unmute-inner,
-html:not([data-litetube-user-muted]) button[aria-label*="Tap to unmute" i]:not(.ytp-mute-button),
-html:not([data-litetube-user-muted]) button[aria-label*="Nhấn để bật tiếng" i]:not(.ytp-mute-button),
-html:not([data-litetube-user-muted]) button[aria-label*="Ấn để bật tiếng" i]:not(.ytp-mute-button),
-html:not([data-litetube-user-muted]) button[aria-label*="Bật tiếng" i]:not(.ytp-mute-button) {
+html:not([data-litetube-user-muted]) #movie_player button[aria-label*="Tap to unmute" i]:not(.ytp-mute-button),
+html:not([data-litetube-user-muted]) #movie_player button[aria-label*="Nhấn để bật tiếng" i]:not(.ytp-mute-button),
+html:not([data-litetube-user-muted]) #movie_player button[aria-label*="Ấn để bật tiếng" i]:not(.ytp-mute-button),
+html:not([data-litetube-user-muted]) #movie_player button[aria-label*="Bật tiếng" i]:not(.ytp-mute-button),
+html:not([data-litetube-user-muted]) #player-container-id button[aria-label*="Tap to unmute" i]:not(.ytp-mute-button),
+html:not([data-litetube-user-muted]) #player-container-id button[aria-label*="Nhấn để bật tiếng" i]:not(.ytp-mute-button) {
     opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;
