@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!-- Back up only non-sensitive LiteTube settings; exclude WebView auth cookies/state and databases -->
+    <!-- Allowlist-only mode: with <include> present, Android backs up ONLY youtube_lite_prefs.xml
+         and automatically excludes app_webview/ (auth cookies/state), databases, files, and external storage. -->
     <include domain="sharedpref" path="youtube_lite_prefs.xml" />
-    <exclude domain="root" path="app_webview" />
-    <exclude domain="database" path="." />
-    <exclude domain="file" path="." />
-    <exclude domain="external" path="." />
 </full-backup-content>

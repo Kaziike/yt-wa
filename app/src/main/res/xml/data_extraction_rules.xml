@@ -1,19 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <!-- Back up only non-sensitive LiteTube settings; never back up WebView auth cookies/state -->
+        <!-- Allowlist-only mode: backs up ONLY youtube_lite_prefs.xml; automatically excludes
+             app_webview/ (auth cookies/state), databases, files, and external storage. -->
         <include domain="sharedpref" path="youtube_lite_prefs.xml" />
-        <exclude domain="root" path="app_webview" />
-        <exclude domain="database" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="external" path="." />
     </cloud-backup>
     <device-transfer>
-        <!-- Transfer only LiteTube settings to avoid cross-device WebView DB/cookie corruption -->
+        <!-- Allowlist-only mode: transfers ONLY youtube_lite_prefs.xml to avoid cross-device
+             WebView DB/cookie corruption. -->
         <include domain="sharedpref" path="youtube_lite_prefs.xml" />
-        <exclude domain="root" path="app_webview" />
-        <exclude domain="database" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>
