@@ -23,6 +23,7 @@
         settings: initialSettings,
         mode: 'FOREGROUND',
         userPaused: false,
+        browseAutoplayBlocked: false,
         protectPlayUntil: 0,
         allowPauseUntil: 0,
         playPendingUntil: 0,
@@ -186,6 +187,78 @@
         if (fn) {
             try { fn.call(video); } catch (e) {}
         }
+    }
+
+    function isBrowseFeedRoute() {
+        if (!window.__liteTubeIsBrowse) return false;
+        try {
+            var pathname = window.location.pathname || '/';
+            return pathname.indexOf('/watch') !== 0 && pathname.indexOf('/shorts/') === -1;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function shouldBlockBrowseAutoplay() {
+        return !!(state.browseAutoplayBlocked && isBrowseFeedRoute());
+    }
+
+    function stopBrowsePreviewVideo(video) {
+        if (!video) return;
+        try { video.autoplay = false; } catch (e) {}
+        try { video.preload = 'none'; } catch (e2) {}
+        nativePause(video);
+    }
+
+    function pauseAllBrowsePreviews() {
+        if (!shouldBlockBrowseAutoplay()) return;
+        var videos = document.getElementsByTagName ? document.getElementsByTagName('video') : document.querySelectorAll('video');
+        for (var i = 0; i < videos.length; i++) {
+            stopBrowsePreviewVideo(videos[i]);
+        }
+    }
+
+    function setBrowseAutoplayBlocked(blocked) {
+        var next = !!blocked;
+        state.browseAutoplayBlocked = next;
+        if (next && isBrowseFeedRoute()) {
+            pauseAllBrowsePreviews();
+        }
+        return next ? 'browse-autoplay:blocked' : 'browse-autoplay:allowed';
+    }
+
+    if (window.__liteTubeIsBrowse && window.HTMLMediaElement && nativePlayFn) {
+        HTMLMediaElement.prototype.play = function() {
+            if (shouldBlockBrowseAutoplay()) {
+                stopBrowsePreviewVideo(this);
+                var err;
+                try {
+                    err = new DOMException('Browse autoplay blocked while player is active', 'NotAllowedError');
+                } catch (e) {
+                    err = new Error('Browse autoplay blocked while player is active');
+                    err.name = 'NotAllowedError';
+                }
+                return typeof Promise !== 'undefined' ? Promise.reject(err) : undefined;
+            }
+            return nativePlayFn.apply(this, arguments);
+        };
+    }
+
+    if (window.__liteTubeIsBrowse) {
+        ['play', 'playing'].forEach(function(evt) {
+            document.addEventListener(evt, function(e) {
+                if (e.target && e.target.tagName === 'VIDEO' && shouldBlockBrowseAutoplay()) {
+                    stopBrowsePreviewVideo(e.target);
+                    e.stopImmediatePropagation();
+                }
+            }, true);
+        });
+        window.addEventListener('yt-navigate-finish', function() {
+            if (shouldBlockBrowseAutoplay()) pauseAllBrowsePreviews();
+        }, true);
+        window.addEventListener('popstate', function() {
+            if (shouldBlockBrowseAutoplay()) pauseAllBrowsePreviews();
+        }, true);
     }
 
     function parseVideoIdFromLocation() {
@@ -663,6 +736,8 @@
         onSettingsChange: onSettingsChange,
         setMode: setMode,
         setMiniMode: setMiniMode,
+        setBrowseAutoplayBlocked: setBrowseAutoplayBlocked,
+        shouldBlockBrowseAutoplay: shouldBlockBrowseAutoplay,
         navigateWatch: navigateWatch,
         stopAndReleaseMedia: stopAndReleaseMedia,
         measureVideoRect: measureVideoRect,

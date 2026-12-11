@@ -391,6 +391,9 @@ function createEnv(opts = {}) {
         MouseEvent: MockEvent,
         CustomEvent: MockEvent,
         KeyboardEvent: MockEvent,
+        DOMException,
+        Error,
+        Promise,
         Response: function Response() {},
         Date: { now: () => currentTimeMs },
         Math,
@@ -1199,6 +1202,122 @@ await test('download_button Tier 2 host fallback does not trap inside narrow Lik
     const dlBtn = env.doc.getElementById('__lt_watch_download_btn');
     assert.ok(dlBtn, 'download button must mount in host actions group');
     assert.deepEqual(actionsGroup.children, [shareWrap, dlBtn, geminiWrap], 'must not be trapped in likeWrapper');
+});
+
+// 17. Browse Home inline preview autoplay blocking when player is active
+await test('setBrowseAutoplayBlocked(true) blocks Home preview play(), pauses active previews, and preserves card click', async () => {
+    const opened = [];
+    const env = createEnv({
+        isBrowse: true,
+        href: 'https://m.youtube.com/',
+        pathname: '/',
+        search: '',
+        webMessageListener: {
+            postMessage: (m) => {
+                const msg = JSON.parse(m);
+                if (msg.type === 'openWatchLayer') opened.push(msg.url);
+            }
+        }
+    });
+
+    const card = env.doc.createElement('ytm-video-with-context-renderer');
+    const link = env.doc.createElement('a');
+    link.setAttribute('href', '/watch?v=homeCard123');
+    const previewVideo = env.doc.createElement('video');
+    previewVideo.paused = false;
+    previewVideo.autoplay = true;
+    previewVideo.preload = 'auto';
+    card.appendChild(link);
+    card.appendChild(previewVideo);
+    env.body.appendChild(card);
+
+    env.runBundle(true);
+
+    // Even if youtube_defuser has protectPlayUntil / BACKGROUND_AUDIO armed, blocking must pause immediately
+    env.win.__liteTube.setMode('BACKGROUND_AUDIO');
+    env.win.__liteTube.state.protectPlayUntil = Date.now() + 5000;
+    const res = env.win.__liteTube.setBrowseAutoplayBlocked(true);
+    assert.equal(res, 'browse-autoplay:blocked');
+    assert.equal(previewVideo.paused, true, 'already-playing Home preview must be paused immediately');
+    assert.equal(previewVideo.autoplay, false);
+    assert.equal(previewVideo.preload, 'none');
+
+    // Subsequent video.play() must reject with NotAllowedError and stay paused
+    let rejectedErr = null;
+    try {
+        await previewVideo.play();
+    } catch (err) {
+        rejectedErr = err;
+    }
+    assert.ok(rejectedErr, 'previewVideo.play() must reject when blocked');
+    assert.equal(rejectedErr.name, 'NotAllowedError');
+    assert.equal(previewVideo.paused, true);
+
+    // Belt-and-suspenders: native play/playing event pauses video immediately
+    previewVideo.paused = false;
+    previewVideo.dispatchEvent(new MockEvent('play', { bubbles: true }));
+    assert.equal(previewVideo.paused, true, 'play event guard must immediately re-pause Home preview');
+
+    // Clicking the video card must still open the watch layer cleanly
+    link.click();
+    assert.equal(opened.length, 1);
+    assert.equal(opened[0], 'https://m.youtube.com/watch?v=homeCard123');
+
+    // Disabling block restores normal Home video.play()
+    assert.equal(env.win.__liteTube.setBrowseAutoplayBlocked(false), 'browse-autoplay:allowed');
+    await previewVideo.play();
+    assert.equal(previewVideo.paused, false, 'video.play() must succeed once unblocked');
+});
+
+// 18. Shorts in Browse and Watch routes are NEVER blocked even when setBrowseAutoplayBlocked(true)
+await test('setBrowseAutoplayBlocked(true) never blocks /shorts/ in Browse or /watch in Player', async () => {
+    // Shorts inside browseWebView
+    const shortsEnv = createEnv({
+        isBrowse: true,
+        href: 'https://m.youtube.com/shorts/abc12345678',
+        pathname: '/shorts/abc12345678',
+        search: ''
+    });
+    const shortsVideo = shortsEnv.doc.createElement('video');
+    shortsVideo.paused = true;
+    shortsEnv.body.appendChild(shortsVideo);
+    shortsEnv.runBundle(true);
+
+    shortsEnv.win.__liteTube.setBrowseAutoplayBlocked(true);
+    await shortsVideo.play();
+    assert.equal(shortsVideo.paused, false, 'Shorts in Browse must NOT be blocked');
+
+    // Watch route inside browseWebView
+    const browseWatchEnv = createEnv({
+        isBrowse: true,
+        href: 'https://m.youtube.com/watch?v=abc12345678',
+        pathname: '/watch',
+        search: '?v=abc12345678'
+    });
+    const browseWatchVideo = browseWatchEnv.doc.createElement('video');
+    browseWatchVideo.paused = true;
+    browseWatchEnv.body.appendChild(browseWatchVideo);
+    browseWatchEnv.runBundle(true);
+
+    browseWatchEnv.win.__liteTube.setBrowseAutoplayBlocked(true);
+    await browseWatchVideo.play();
+    assert.equal(browseWatchVideo.paused, false, '/watch must NOT be blocked');
+
+    // Watch route inside playerWebView (isBrowse = false)
+    const playerEnv = createEnv({
+        isBrowse: false,
+        href: 'https://m.youtube.com/watch?v=abc12345678',
+        pathname: '/watch',
+        search: '?v=abc12345678'
+    });
+    const playerVideo = playerEnv.doc.createElement('video');
+    playerVideo.paused = true;
+    playerEnv.body.appendChild(playerVideo);
+    playerEnv.runBundle(false);
+
+    playerEnv.win.__liteTube.setBrowseAutoplayBlocked(true);
+    await playerVideo.play();
+    assert.equal(playerVideo.paused, false, 'playerWebView watch video must NOT be blocked');
 });
 
 console.log(`\nALL ${passed} SCRIPTLET & CSS TESTS PASSED!`);

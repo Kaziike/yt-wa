@@ -132,8 +132,11 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
             ensurePlayerWebView = { ensurePlayerWebView() },
             isLowMemoryDevice = { AppSettings.isLowMemoryDevice(applicationContext) },
             onBrowseLayerRevealed = { ensureBrowseHomeLoadedIfDeferred() },
-            onPlayerStateVisibilityChanged = {
+            onPlayerStateVisibilityChanged = { panelState ->
                 playbackCoordinator.syncWebViewKeepAlive()
+                if (panelState == PlayerSheetController.PanelState.COLLAPSED) {
+                    playbackCoordinator.syncBrowseAutoplayBlock(force = true)
+                }
                 updateRendererPriorities()
             },
             onRequestTogglePlayPause = { playbackCoordinator.togglePlayPause() },
@@ -241,6 +244,12 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
             onInterceptWatchUrl = { normalizedWatchUrl ->
                 openWatchVideo(normalizedWatchUrl)
                 true
+            }
+            onUrlNavigatedCallback = {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || webViewUnavailable) return@runOnUiThread
+                    playbackCoordinator.syncBrowseAutoplayBlock(force = true)
+                }
             }
             onPageFinishedCallback = {
                 runOnUiThread {
@@ -440,6 +449,9 @@ class MainActivity : AppCompatActivity(), WebBridge.Listener {
             }
 
             playbackCoordinator.syncWebViewKeepAlive()
+            if (isBrowse) {
+                playbackCoordinator.syncBrowseAutoplayBlock(force = true)
+            }
             updateRendererPriorities()
         }
     }

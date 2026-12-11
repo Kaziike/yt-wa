@@ -40,6 +40,7 @@ class PlaybackCoordinator(
 
     private var isMediaServiceActive = false
     private var isAppInBackground = false
+    private var lastBrowseAutoplayBlocked: Boolean? = null
     private var commandLockUntilMs = 0L
     private var commandTargetPlaying = false
 
@@ -381,6 +382,23 @@ class PlaybackCoordinator(
 
         playerWebViewProvider()?.updateKeepAlive(keepPlayerAlive)
         browseWebViewProvider()?.updateKeepAlive(keepBrowseAlive)
+        syncBrowseAutoplayBlock()
+    }
+
+    fun syncBrowseAutoplayBlock(force: Boolean = false) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { syncBrowseAutoplayBlock(force) }
+            return
+        }
+        val shouldBlock = isPlayerLayerActive() && state.isPlaying
+        if (!force && lastBrowseAutoplayBlocked == shouldBlock) return
+        val browse = browseWebViewProvider() ?: return
+        if (!UrlUtils.isYouTubeUrl(browse.url)) return
+        lastBrowseAutoplayBlocked = shouldBlock
+        browse.evaluateJavascript(
+            "if(window.__liteTube&&window.__liteTube.setBrowseAutoplayBlocked)window.__liteTube.setBrowseAutoplayBlocked($shouldBlock);",
+            null
+        )
     }
 
     fun startMediaService() {

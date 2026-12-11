@@ -250,6 +250,9 @@
 
     if (window.HTMLMediaElement && core.nativePauseFn) {
         HTMLMediaElement.prototype.pause = function() {
+            if (core.shouldBlockBrowseAutoplay && core.shouldBlockBrowseAutoplay()) {
+                return core.nativePauseFn.apply(this, arguments);
+            }
             var st = core.state;
             var now = Date.now();
 
@@ -307,6 +310,7 @@
 
     function tryAutoUnmute(fromTimeUpdate) {
         try {
+            if (core.shouldBlockBrowseAutoplay && core.shouldBlockBrowseAutoplay()) return;
             if (isAdPlaying || isAdShowingNow(false)) return;
 
             var video = core.getMainVideo();

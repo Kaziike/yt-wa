@@ -208,13 +208,11 @@ class AppWebViewClient(
         if (!url.isNullOrBlank()) {
             currentPageUrl = url
         }
-        onUrlNavigatedCallback?.invoke(url)
         if (!documentStartInstalled) {
             injectFallbackBundleIfMissing(view, url)
-            syncRuntimeSettingsAndStyles(view, url, force = false)
-        } else {
-            syncRuntimeSettingsAndStyles(view, url, force = false)
         }
+        onUrlNavigatedCallback?.invoke(url)
+        syncRuntimeSettingsAndStyles(view, url, force = false)
         notifySelectSiteIfNeeded(view, url)
         onPageFinishedCallback?.invoke(url)
     }
@@ -222,10 +220,10 @@ class AppWebViewClient(
     override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
         super.doUpdateVisitedHistory(view, url, isReload)
         currentPageUrl = url
-        onUrlNavigatedCallback?.invoke(url)
         if (!documentStartInstalled) {
             injectFallbackBundleIfMissing(view, url)
         }
+        onUrlNavigatedCallback?.invoke(url)
         syncRuntimeSettingsAndStyles(view, url, force = false)
         notifySelectSiteIfNeeded(view, url)
     }
